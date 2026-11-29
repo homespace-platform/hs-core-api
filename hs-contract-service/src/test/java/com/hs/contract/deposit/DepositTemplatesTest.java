@@ -28,7 +28,7 @@ class DepositTemplatesTest {
             }
         }
     }
-    /** Test-only bytes stand in for an admin upload; production templates live in storage, not the JAR. */
+    /** Test-only bytes stand in for an admin upload; bundled system templates are checked in SystemTemplateSeederTest. */
     private byte[] templateContent(ListingCategory category,ContractFieldCatalog catalog) throws IOException {
         try(var doc=new XWPFDocument();var out=new ByteArrayOutputStream()) {
             for(var field:new DepositFieldCatalog(catalog).required(category))
