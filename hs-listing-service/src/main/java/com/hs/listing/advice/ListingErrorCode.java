@@ -88,7 +88,8 @@ public enum ListingErrorCode implements AppException.ErrorCode {
     PRICE_NEGOTIATION_ALREADY_EXISTS(4103, "Bạn đã có một đề xuất giá đang chờ chủ nhà phản hồi cho tin đăng này.", HttpStatus.CONFLICT),
     PRICE_NEGOTIATION_AMOUNT_INVALID(4104, "Mức giá đề xuất không hợp lệ.", HttpStatus.BAD_REQUEST),
     INVALID_PRICE_NEGOTIATION_STATUS(4105, "Đề xuất giá không còn ở trạng thái chờ phản hồi.", HttpStatus.CONFLICT),
-    PRICE_NEGOTIATION_PRICE_CHANGED(4106, "Giá của tin đăng đã thay đổi, đề xuất này không còn thấp hơn giá hiện tại.", HttpStatus.CONFLICT);
+    PRICE_NEGOTIATION_PRICE_CHANGED(4106, "Giá của tin đăng đã thay đổi, đề xuất này không còn thấp hơn giá hiện tại.", HttpStatus.CONFLICT),
+    PRICE_NEGOTIATION_PENDING(4107, "Tin còn đề xuất giá đang chờ. Hãy chấp nhận hoặc từ chối hết trong Yêu cầu thuê > Đề xuất giá trước.", HttpStatus.CONFLICT);
 
     private final int code;
     private final String message;

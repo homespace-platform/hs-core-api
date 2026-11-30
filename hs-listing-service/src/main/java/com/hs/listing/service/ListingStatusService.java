@@ -103,6 +103,8 @@ public class ListingStatusService {
         if (target == ListingStatus.PUBLISHED && !hasRemainingPublicationWindow(listing)) {
             throw new AppException(ListingErrorCode.LISTING_PUBLICATION_WINDOW_ENDED);
         }
+        if (listing.getStatus() == ListingStatus.PUBLISHED && priceNegotiations != null)
+            priceNegotiations.requireNoPending(listing.getId());
         if (target == ListingStatus.PENDING_REVIEW && listing.getStatus() == ListingStatus.RENTED_EXTERNALLY
                 && hasRemainingPublicationWindow(listing)) throw new AppException(ListingErrorCode.INVALID_LISTING_STATUS_TRANSITION);
         if (target == ListingStatus.PUBLISHED || target == ListingStatus.PENDING_REVIEW || target == ListingStatus.RENTED_EXTERNALLY)
@@ -213,6 +215,7 @@ public class ListingStatusService {
         if (listing.getStatus() != ListingStatus.PUBLISHED) {
             throw new AppException(ListingErrorCode.INVALID_LISTING_STATUS_TRANSITION);
         }
+        if (priceNegotiations != null) priceNegotiations.requireNoPending(listing.getId());
         change(listing, ListingStatus.RESERVED, "Chấp thuận yêu cầu giữ chỗ thuê nhà", actorId,
                 ListingStatusActorType.USER, true);
     }
@@ -373,7 +376,8 @@ public class ListingStatusService {
 
     private void cancelAppointmentsIfUnavailable(Listing listing, ListingStatus previous, ListingStatus target, String actorId) {
         if (previous == ListingStatus.PUBLISHED && target != ListingStatus.PUBLISHED) {
-            if (priceNegotiations != null) priceNegotiations.expirePendingForListing(listing.getId());
+            if (priceNegotiations != null)
+                priceNegotiations.expirePendingForListing(listing.getId(), negotiationCloseReason(target, listing.getStatusReason()));
             favorites.findActiveUserIdsByListingId(listing.getId()).forEach(recipient ->
                     notifications.enqueueSavedUnavailable(listing, recipient, actorId));
         }
@@ -381,6 +385,19 @@ public class ListingStatusService {
                 && (previous == ListingStatus.PUBLISHED || previous == ListingStatus.RESERVED)) {
             appointmentService.cancelActiveAppointmentsForListing(listing.getId(), target, actorId);
         }
+    }
+
+    /** Why the renter's pending proposal closed. Owner moves are blocked first, so these are admin or system changes. */
+    static String negotiationCloseReason(ListingStatus target, String reason) {
+        String why = reason == null || reason.isBlank() ? "" : ": " + reason.trim();
+        return switch (target) {
+            case VIOLATION -> "Tin đăng đã bị quản trị viên khóa" + why;
+            case HIDDEN -> "Tin đăng đã bị quản trị viên ẩn" + why;
+            case REJECTED -> "Tin đăng đã bị quản trị viên từ chối" + why;
+            case EXPIRED -> "Tin đăng đã hết thời gian hiển thị.";
+            case RESERVED, RENTED, RENTED_EXTERNALLY -> "Tin đăng đã có người thuê.";
+            default -> null;
+        };
     }
 
     @Transactional

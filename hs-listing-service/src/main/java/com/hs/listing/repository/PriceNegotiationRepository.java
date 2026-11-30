@@ -26,6 +26,9 @@ public interface PriceNegotiationRepository extends JpaRepository<PriceNegotiati
     @Query("SELECT n FROM PriceNegotiation n WHERE n.id = :id")
     Optional<PriceNegotiation> findByIdForUpdate(@Param("id") String id);
 
+    @Query("SELECT COUNT(n) FROM PriceNegotiation n WHERE n.listing.id = :listingId AND n.status = :status AND n.active = true")
+    long countActiveByListingIdAndStatus(@Param("listingId") String listingId, @Param("status") PriceNegotiationStatus status);
+
     boolean existsByListingIdAndRenterIdAndStatus(String listingId, String renterId, PriceNegotiationStatus status);
 
     Optional<PriceNegotiation> findFirstByListingIdAndRenterIdAndActiveTrueOrderByCreatedAtDesc(String listingId, String renterId);

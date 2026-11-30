@@ -302,17 +302,24 @@ public class PriceNegotiationService {
         return true;
     }
 
-    /** Called inside the listing status change (listing already locked): a listing leaving PUBLISHED stops taking proposals. */
+    /** Owner actions that would leave proposals unanswerable (hide, rent out, edit) must wait until every proposal is answered. */
+    @Transactional(readOnly = true)
+    public void requireNoPending(String listingId) {
+        if (negotiations.countActiveByListingIdAndStatus(listingId, PriceNegotiationStatus.PENDING) > 0)
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_PENDING);
+    }
+
+    /** Called inside a system or admin change (listing already locked): pending proposals close with the given reason. */
     @Transactional
-    public int expirePendingForListing(String listingId) {
+    public int expirePendingForListing(String listingId, String reason) {
         var pending = negotiations.findPendingForUpdate(listingId, "", PriceNegotiationStatus.PENDING);
         Instant at = now();
         for (var n : pending) {
             n.setStatus(PriceNegotiationStatus.EXPIRED);
             n.setRespondedAt(at);
-            n.setRejectReason(LISTING_UNAVAILABLE_REASON);
+            n.setRejectReason(reason == null || reason.isBlank() ? LISTING_UNAVAILABLE_REASON : reason);
             negotiations.save(n);
-            // The owner just changed the listing themselves: tell only the renter, not one alert per proposal.
+            // The owner already gets the listing status notification: tell only the renter, not one alert per proposal.
             notifications.enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.RENTER);
         }
         return pending.size();

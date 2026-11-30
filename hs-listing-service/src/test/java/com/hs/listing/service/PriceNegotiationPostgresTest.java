@@ -145,7 +145,7 @@ class PriceNegotiationPostgresTest {
         var created = service.create("tenant-a", new CreatePriceNegotiationRequest(l.getId(), new BigDecimal("4000000"), null));
         assertEquals(PriceNegotiationStatus.PENDING, created.status());
         assertEquals(1, outbox.count());
-        assertEquals(1, service.expirePendingForListing(l.getId()));
+        assertEquals(1, service.expirePendingForListing(l.getId(), null));
         assertEquals(PriceNegotiationStatus.EXPIRED, negotiations.findById(created.id()).orElseThrow().getStatus());
         assertEquals(3, outbox.count()); // submitted + expired for both sides
 

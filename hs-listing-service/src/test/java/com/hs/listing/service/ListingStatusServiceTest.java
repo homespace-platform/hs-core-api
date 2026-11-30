@@ -253,6 +253,39 @@ class ListingStatusServiceTest {
     }
 
     @Test
+    void ownerCannotHideRentOutOrReserveWhileProposalsArePending() {
+        PriceNegotiationService negotiations = mock(PriceNegotiationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "priceNegotiations", negotiations);
+        doThrow(new AppException(ListingErrorCode.PRICE_NEGOTIATION_PENDING)).when(negotiations).requireNoPending("listing-1");
+        Listing listing = publishedListingWithWindow(Duration.ofDays(10));
+        when(listings.findByIdForUpdate("listing-1")).thenReturn(Optional.of(listing));
+
+        for (ListingStatus target : List.of(ListingStatus.HIDDEN, ListingStatus.RENTED_EXTERNALLY)) {
+            AppException ex = assertThrows(AppException.class, () -> service.changeByOwner("owner-1", "listing-1", target, null));
+            assertEquals(ListingErrorCode.PRICE_NEGOTIATION_PENDING.getCode(), ex.getCode());
+        }
+        AppException ex = assertThrows(AppException.class, () -> service.markReserved(listing, "owner-1"));
+        assertEquals(ListingErrorCode.PRICE_NEGOTIATION_PENDING.getCode(), ex.getCode());
+        assertEquals(ListingStatus.PUBLISHED, listing.getStatus());
+        verify(history, never()).save(any());
+    }
+
+    @Test
+    void adminLockClosesPendingProposalsWithTheReason() {
+        PriceNegotiationService negotiations = mock(PriceNegotiationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "priceNegotiations", negotiations);
+        Listing listing = publishedListingWithWindow(Duration.ofDays(10));
+        when(listings.findByIdForUpdate("listing-1")).thenReturn(Optional.of(listing));
+
+        service.changeByAdmin("admin-1", "listing-1", ListingStatus.VIOLATION, "Ảnh không đúng thực tế");
+
+        verify(negotiations).expirePendingForListing("listing-1", "Tin đăng đã bị quản trị viên khóa: Ảnh không đúng thực tế");
+        verify(negotiations, never()).requireNoPending(any());
+        assertEquals("Tin đăng đã hết thời gian hiển thị.", ListingStatusService.negotiationCloseReason(ListingStatus.EXPIRED, "x"));
+        assertEquals("Tin đăng đã có người thuê.", ListingStatusService.negotiationCloseReason(ListingStatus.RENTED, null));
+    }
+
+    @Test
     void ownerCanMarkPublishedListingAsRentedOutsideThePlatform() {
         Listing listing = publishedListingWithWindow(Duration.ofDays(10));
         when(listings.findByIdForUpdate("listing-1")).thenReturn(Optional.of(listing));

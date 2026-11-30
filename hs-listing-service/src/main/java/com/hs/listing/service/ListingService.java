@@ -54,6 +54,8 @@ public class ListingService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.hs.common.location.VietmapService vietmap;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PriceNegotiationService priceNegotiations;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private BranchRoomLinkService roomLinks; // absent only in test contexts that import this service alone
 
     /** Compatibility for standalone service fixtures; Spring uses the full injected constructor. */
@@ -84,6 +86,8 @@ public class ListingService {
             if (l.getStatus() == ListingStatus.VIOLATION) {
                 throw new AppException(com.hs.listing.advice.ListingErrorCode.LISTING_LOCKED_BY_VIOLATION);
             }
+            // An edit goes to review (accept is blocked meanwhile) and may change the price: answer the proposals first.
+            if (l.getStatus() == ListingStatus.PUBLISHED && priceNegotiations != null) priceNegotiations.requireNoPending(l.getId());
         }
         if (updating && CONTENT_REVIEW.contains(l.getOperationalStatus())) {
             if (r.submissionAction() != ListingSubmissionAction.SUBMIT_FOR_REVIEW)
@@ -179,6 +183,7 @@ public class ListingService {
         validate(request, listing);
         String previousBranchId = listing.getBranchId();
         ListingStatus preservedStatus = listing.getStatus();
+        java.math.BigDecimal previousPrice = listing.getPriceAmount();
         clearOwnedData(listing);
         listingRepository.flush();
         applyContent(listing, listing.getOwnerId(), request);
@@ -188,6 +193,8 @@ public class ListingService {
         linkStorageObjects(saved);
         upsertAddress(saved, saved.getOwnerId(), request.addressSource());
         if (saved.getApprovedEditId() != null) captureApprovedSnapshot(saved);
+        if (priceNegotiations != null && (!saved.isNegotiable() || saved.getPriceAmount().compareTo(previousPrice) != 0))
+            priceNegotiations.expirePendingForListing(saved.getId(), "Quản trị viên đã thay đổi giá hoặc tắt thương lượng của tin đăng.");
         // Policy: every accepted admin save is an update (new snapshot/revision), so separate saves each notify.
         notifications.enqueue(saved, adminId, com.hs.listing.notification.ListingNotificationWriter.Event.LISTING_UPDATED);
         listingStatusService.notifySavedContentUpdated(saved, adminId);

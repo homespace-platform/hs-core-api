@@ -181,10 +181,19 @@ class PriceNegotiationServiceTest {
     @Test void listingLeavingPublishedExpiresItsPendingProposals() {
         var n = pending("n1", "4000000");
         when(repo.findPendingForUpdate("l1", "", PriceNegotiationStatus.PENDING)).thenReturn(List.of(n));
-        assertEquals(1, service.expirePendingForListing("l1"));
+        assertEquals(1, service.expirePendingForListing("l1", "Tin đăng đã bị quản trị viên khóa"));
         assertEquals(PriceNegotiationStatus.EXPIRED, n.getStatus());
+        assertEquals("Tin đăng đã bị quản trị viên khóa", n.getRejectReason());
         verify(notes).enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.RENTER);
         verify(notes, never()).enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.OWNER);
+    }
+
+    @Test void requireNoPendingBlocksOnlyWhenAProposalWaits() {
+        when(repo.countActiveByListingIdAndStatus("l1", PriceNegotiationStatus.PENDING)).thenReturn(0L);
+        service.requireNoPending("l1");
+        when(repo.countActiveByListingIdAndStatus("l1", PriceNegotiationStatus.PENDING)).thenReturn(2L);
+        var ex = assertThrows(AppException.class, () -> service.requireNoPending("l1"));
+        assertEquals(ListingErrorCode.PRICE_NEGOTIATION_PENDING.getCode(), ex.getCode());
     }
 
     private ListingMedia image(Listing l, String key, int sort, boolean cover, StorageVisibility visibility) {
