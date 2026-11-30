@@ -78,9 +78,10 @@ class NearbyConfigurationTest {
         assertEquals(Integer.parseInt(properties().getProperty("nearby.default-radius-m")), settings.radius(null));
     }
 
-    @Test void shippedConfigurationEnablesAutomaticSyncAndQueries() {
+    // The scan worker is turned off on purpose (nearby.sync-enabled=false, TomTom budget); places already collected stay readable.
+    @Test void shippedConfigurationKeepsQueriesButTheSyncWorkerIsOff() {
         NearbySettings settings = configured(applicationProperties());
-        assertTrue(settings.runnable());
+        assertFalse(settings.runnable());
         assertTrue(settings.readable());
         assertEquals(2000,settings.radius(null));
         assertEquals(2000,settings.getScanRadiusM());
