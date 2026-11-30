@@ -1,0 +1,303 @@
+package com.hs.listing.service;
+
+import com.hs.common.advice.entity.AppException;
+import com.hs.common.advice.entity.enums.ErrorCode;
+import com.hs.common.dto.PageResponse;
+import com.hs.listing.advice.ListingErrorCode;
+import com.hs.listing.dto.request.CreatePriceNegotiationRequest;
+import com.hs.listing.dto.request.RejectPriceNegotiationRequest;
+import com.hs.listing.dto.response.PriceNegotiationResponse;
+import com.hs.listing.model.Listing;
+import com.hs.listing.model.ListingStatusHistory;
+import com.hs.listing.model.PriceNegotiation;
+import com.hs.listing.model.constant.ListingStatus;
+import com.hs.listing.model.constant.ListingStatusActorType;
+import com.hs.listing.model.constant.PriceNegotiationStatus;
+import com.hs.listing.notification.PriceNegotiationNotificationWriter;
+import com.hs.listing.notification.PriceNegotiationNotificationWriter.Event;
+import com.hs.listing.notification.PriceNegotiationNotificationWriter.Side;
+import com.hs.listing.repository.ListingRepository;
+import com.hs.listing.repository.ListingStatusHistoryRepository;
+import com.hs.listing.repository.PriceNegotiationRepository;
+import com.hs.user.model.User;
+import com.hs.user.repository.UserRepository;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+/** Renter price proposals on negotiable listings. Lock order is always listing first, then negotiation. */
+@Slf4j
+@Service
+public class PriceNegotiationService {
+
+    static final String AUTO_REJECT_REASON = "Chủ nhà đã chấp thuận mức giá khác cho tin đăng này.";
+    static final String LISTING_UNAVAILABLE_REASON = "Tin đăng không còn nhận thương lượng giá.";
+    private static final BigDecimal TEN = BigDecimal.TEN;
+    private static final BigDecimal SEVEN = BigDecimal.valueOf(7);
+
+    private final PriceNegotiationRepository negotiations;
+    private final ListingRepository listingRepository;
+    private final ListingStatusHistoryRepository historyRepository;
+    private final UserRepository userRepository;
+    private final PriceNegotiationNotificationWriter notifications;
+    @Autowired(required = false) private PlatformTransactionManager transactionManager;
+    @Autowired(required = false) private com.hs.common.time.BillingTime businessTime;
+    @Value("${price-negotiation.expiration-hours:72}") private long expirationHours = 72;
+
+    public PriceNegotiationService(PriceNegotiationRepository negotiations, ListingRepository listingRepository,
+            ListingStatusHistoryRepository historyRepository, UserRepository userRepository,
+            PriceNegotiationNotificationWriter notifications) {
+        this.negotiations = negotiations;
+        this.listingRepository = listingRepository;
+        this.historyRepository = historyRepository;
+        this.userRepository = userRepository;
+        this.notifications = notifications;
+    }
+
+    private Instant now() { return businessTime == null ? Instant.now() : businessTime.now(); }
+
+    private static boolean open(Listing l) {
+        return l.getStatus() == ListingStatus.PUBLISHED && l.isNegotiable() && l.getPendingEditId() == null;
+    }
+
+    @Transactional
+    public PriceNegotiationResponse create(String renterId, CreatePriceNegotiationRequest req) {
+        if (renterId == null || renterId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        Listing listing = listingRepository.findByIdForUpdate(req.listingId())
+                .orElseThrow(() -> new AppException(ListingErrorCode.LISTING_NOT_FOUND));
+        if (listing.getStatus() != ListingStatus.PUBLISHED || listing.getPendingEditId() != null)
+            throw new AppException(ListingErrorCode.LISTING_NOT_AVAILABLE_FOR_RENT,
+                    "Tin đăng hiện không nhận thương lượng giá.");
+        if (!listing.isNegotiable()) throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_ALLOWED);
+        if (renterId.equals(listing.getOwnerId()))
+            throw new AppException(ListingErrorCode.CANNOT_RENT_OWN_LISTING, "Bạn không thể thương lượng giá tin đăng của chính mình.");
+        if (negotiations.existsByListingIdAndRenterIdAndStatus(listing.getId(), renterId, PriceNegotiationStatus.PENDING))
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_ALREADY_EXISTS);
+
+        BigDecimal proposed = req.proposedAmount();
+        BigDecimal current = listing.getPriceAmount();
+        if (proposed.stripTrailingZeros().scale() > 0)
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_AMOUNT_INVALID, "Mức giá đề xuất phải là số tiền nguyên (đồng).");
+        if (proposed.compareTo(current) >= 0)
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_AMOUNT_INVALID, "Mức giá đề xuất phải thấp hơn giá hiện tại của tin đăng.");
+        // proposed >= 70% of current, as 10 * proposed >= 7 * current: exact, no rounding.
+        if (proposed.multiply(TEN).compareTo(current.multiply(SEVEN)) < 0)
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_AMOUNT_INVALID, "Mức giá đề xuất không được thấp hơn 70% giá hiện tại của tin đăng.");
+
+        PriceNegotiation saved = negotiations.save(PriceNegotiation.builder()
+                .id(UUID.randomUUID().toString())
+                .listing(listing)
+                .ownerId(listing.getOwnerId())
+                .renterId(renterId)
+                .proposedAmount(proposed)
+                .listingPriceAtRequest(current)
+                .message(req.message() != null && !req.message().isBlank() ? req.message().trim() : null)
+                .status(PriceNegotiationStatus.PENDING)
+                .respondBy(now().plus(Duration.ofHours(expirationHours)))
+                .build());
+        notifications.enqueue(saved, Event.PRICE_NEGOTIATION_SUBMITTED, Side.OWNER);
+        log.info("Renter [{}] proposed a price for listing [{}] (negotiation [{}])", renterId, listing.getId(), saved.getId());
+        return toResponse(saved);
+    }
+
+    @Transactional
+    public PriceNegotiationResponse accept(String ownerId, String negotiationId) {
+        if (ownerId == null || ownerId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        String listingId = negotiations.findListingIdByNegotiationId(negotiationId)
+                .orElseThrow(() -> new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND));
+        Listing listing = listingRepository.findByIdForUpdate(listingId)
+                .orElseThrow(() -> new AppException(ListingErrorCode.LISTING_NOT_FOUND));
+        PriceNegotiation n = negotiations.findByIdForUpdate(negotiationId)
+                .orElseThrow(() -> new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND));
+        if (!ownerId.equals(n.getOwnerId())) throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_FORBIDDEN);
+        if (n.getStatus() != PriceNegotiationStatus.PENDING) throw new AppException(ListingErrorCode.INVALID_PRICE_NEGOTIATION_STATUS);
+        Instant now = now();
+        if (!now.isBefore(n.getRespondBy()))
+            throw new AppException(ListingErrorCode.INVALID_PRICE_NEGOTIATION_STATUS, "Đề xuất giá đã hết hạn phản hồi.");
+        if (!open(listing))
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_ALLOWED);
+        BigDecimal from = listing.getPriceAmount();
+        if (n.getProposedAmount().compareTo(from) >= 0)
+            throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_PRICE_CHANGED);
+
+        listing.setPriceAmount(n.getProposedAmount());
+        listingRepository.save(listing);
+        historyRepository.save(ListingStatusHistory.builder().listingId(listing.getId())
+                .fromStatus(listing.getStatus()).toStatus(listing.getStatus())
+                .reason("Chấp thuận thương lượng giá: " + from.toPlainString() + " -> " + n.getProposedAmount().toPlainString())
+                .changedBy(ownerId).changedByType(ListingStatusActorType.USER).build());
+
+        n.setStatus(PriceNegotiationStatus.ACCEPTED);
+        n.setRespondedAt(now);
+        PriceNegotiation saved = negotiations.save(n);
+
+        List<PriceNegotiation> contenders = negotiations.findPendingForUpdate(listingId, negotiationId, PriceNegotiationStatus.PENDING);
+        int rejected = negotiations.rejectCompetingPending(listingId, negotiationId, PriceNegotiationStatus.PENDING,
+                PriceNegotiationStatus.AUTO_REJECTED, AUTO_REJECT_REASON, now, ownerId);
+        if (rejected != contenders.size()) throw new IllegalStateException("Competing price proposal set changed during acceptance");
+        notifications.enqueue(saved, Event.PRICE_NEGOTIATION_ACCEPTED, Side.RENTER);
+        for (PriceNegotiation c : contenders) notifications.enqueue(c, Event.PRICE_NEGOTIATION_AUTO_REJECTED, Side.RENTER);
+        log.info("Owner [{}] accepted price [{}] for listing [{}]; auto-rejected [{}] others", ownerId, saved.getProposedAmount(), listingId, rejected);
+        return toResponse(saved);
+    }
+
+    @Transactional
+    public PriceNegotiationResponse reject(String ownerId, String negotiationId, RejectPriceNegotiationRequest req) {
+        if (ownerId == null || ownerId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        PriceNegotiation n = negotiations.findByIdForUpdate(negotiationId)
+                .orElseThrow(() -> new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND));
+        if (!ownerId.equals(n.getOwnerId())) throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_FORBIDDEN);
+        if (n.getStatus() != PriceNegotiationStatus.PENDING) throw new AppException(ListingErrorCode.INVALID_PRICE_NEGOTIATION_STATUS);
+        n.setStatus(PriceNegotiationStatus.REJECTED);
+        n.setRespondedAt(now());
+        n.setRejectReason(req != null && req.reason() != null && !req.reason().isBlank()
+                ? req.reason().trim() : "Chủ nhà từ chối đề xuất giá.");
+        PriceNegotiation saved = negotiations.save(n);
+        notifications.enqueue(saved, Event.PRICE_NEGOTIATION_REJECTED, Side.RENTER);
+        return toResponse(saved);
+    }
+
+    @Transactional
+    public PriceNegotiationResponse cancel(String renterId, String negotiationId) {
+        if (renterId == null || renterId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        PriceNegotiation n = negotiations.findByIdForUpdate(negotiationId)
+                .orElseThrow(() -> new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND));
+        if (!renterId.equals(n.getRenterId())) throw new AppException(ListingErrorCode.PRICE_NEGOTIATION_FORBIDDEN);
+        if (n.getStatus() != PriceNegotiationStatus.PENDING) throw new AppException(ListingErrorCode.INVALID_PRICE_NEGOTIATION_STATUS);
+        n.setStatus(PriceNegotiationStatus.CANCELLED_BY_RENTER);
+        return toResponse(negotiations.save(n));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<PriceNegotiationResponse> getMine(String renterId, int page, int size) {
+        if (renterId == null || renterId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        return page((root, q, cb) -> cb.and(cb.equal(root.get("renterId"), renterId), cb.isTrue(root.get("active"))), page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<PriceNegotiationResponse> getOwner(String ownerId, String listingId, PriceNegotiationStatus status, int page, int size) {
+        if (ownerId == null || ownerId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        return page((root, q, cb) -> {
+            List<Predicate> p = new ArrayList<>();
+            p.add(cb.equal(root.get("ownerId"), ownerId));
+            p.add(cb.isTrue(root.get("active")));
+            if (listingId != null && !listingId.isBlank()) p.add(cb.equal(root.get("listing").get("id"), listingId));
+            if (status != null) p.add(cb.equal(root.get("status"), status));
+            return cb.and(p.toArray(new Predicate[0]));
+        }, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PriceNegotiationResponse getMineByListing(String renterId, String listingId) {
+        if (renterId == null || renterId.isBlank() || listingId == null || listingId.isBlank()) return null;
+        return negotiations.findFirstByListingIdAndRenterIdAndActiveTrueOrderByCreatedAtDesc(listingId, renterId)
+                .map(this::toResponse).orElse(null);
+    }
+
+    private PageResponse<PriceNegotiationResponse> page(Specification<PriceNegotiation> filter, int page, int size) {
+        Specification<PriceNegotiation> spec = (root, query, cb) -> {
+            if (query.getResultType() != Long.class && query.getResultType() != long.class) root.fetch("listing", JoinType.INNER);
+            return filter.toPredicate(root, query, cb);
+        };
+        var pageable = PageRequest.of(Math.max(page - 1, 0), Math.min(Math.max(size, 1), 50), Sort.by(Sort.Order.desc("createdAt")));
+        var result = negotiations.findAll(spec, pageable);
+        Map<String, String> names = renterNames(result.getContent().stream().map(PriceNegotiation::getRenterId).distinct().toList());
+        return new PageResponse<>(result.map(n -> toResponse(n, names.get(n.getRenterId()))));
+    }
+
+    // Expiry: one row per transaction so a failing row cannot roll back the batch.
+    public int expirePending(Instant now) {
+        int expired = 0;
+        for (var pending : negotiations.findByStatusAndRespondByLessThanEqual(PriceNegotiationStatus.PENDING, now)) {
+            String id = pending.getId();
+            try { if (Boolean.TRUE.equals(inRowTransaction(() -> expireOne(id, now)))) expired++; }
+            catch (Exception e) { log.error("PRICE_NEGOTIATION_EXPIRE_FAILED negotiation={}", id, e); }
+        }
+        return expired;
+    }
+
+    private <T> T inRowTransaction(Supplier<T> work) {
+        return transactionManager == null ? work.get() : new TransactionTemplate(transactionManager).execute(tx -> work.get());
+    }
+
+    private Boolean expireOne(String id, Instant now) {
+        var n = negotiations.findByIdForUpdate(id).orElseThrow();
+        if (n.getStatus() != PriceNegotiationStatus.PENDING || now.isBefore(n.getRespondBy())) return false;
+        n.setStatus(PriceNegotiationStatus.EXPIRED);
+        negotiations.save(n);
+        notifications.enqueueBoth(n, Event.PRICE_NEGOTIATION_EXPIRED);
+        return true;
+    }
+
+    /** Called inside the listing status change (listing already locked): a listing leaving PUBLISHED stops taking proposals. */
+    @Transactional
+    public int expirePendingForListing(String listingId) {
+        var pending = negotiations.findPendingForUpdate(listingId, "", PriceNegotiationStatus.PENDING);
+        Instant at = now();
+        for (var n : pending) {
+            n.setStatus(PriceNegotiationStatus.EXPIRED);
+            n.setRespondedAt(at);
+            n.setRejectReason(LISTING_UNAVAILABLE_REASON);
+            negotiations.save(n);
+            // The owner just changed the listing themselves: tell only the renter, not one alert per proposal.
+            notifications.enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.RENTER);
+        }
+        return pending.size();
+    }
+
+    private Map<String, String> renterNames(List<String> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return userRepository.findAllById(ids).stream().collect(Collectors.toMap(User::getId, PriceNegotiationService::displayName));
+    }
+
+    private static String displayName(User u) {
+        String full = ((u.getFirstName() == null ? "" : u.getFirstName().trim()) + " "
+                + (u.getLastName() == null ? "" : u.getLastName().trim())).trim();
+        if (!full.isBlank()) return full;
+        return u.getUsername() != null && !u.getUsername().isBlank() ? u.getUsername() : "Người thuê";
+    }
+
+    private PriceNegotiationResponse toResponse(PriceNegotiation n) {
+        return toResponse(n, renterNames(List.of(n.getRenterId())).get(n.getRenterId()));
+    }
+
+    private PriceNegotiationResponse toResponse(PriceNegotiation n, String renterName) {
+        Listing l = n.getListing();
+        return PriceNegotiationResponse.builder()
+                .id(n.getId())
+                .listingId(l != null ? l.getId() : null)
+                .listingTitle(l != null ? l.getTitle() : null)
+                .ownerId(n.getOwnerId())
+                .renterId(n.getRenterId())
+                .renterName(renterName)
+                .proposedAmount(n.getProposedAmount())
+                .listingPriceAtRequest(n.getListingPriceAtRequest())
+                .currentListingPrice(l != null ? l.getPriceAmount() : null)
+                .message(n.getMessage())
+                .status(n.getStatus())
+                .rejectReason(n.getRejectReason())
+                .respondBy(n.getRespondBy())
+                .respondedAt(n.getRespondedAt())
+                .createdAt(n.getCreatedAt())
+                .build();
+    }
+}

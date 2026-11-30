@@ -81,7 +81,14 @@ public enum ListingErrorCode implements AppException.ErrorCode {
     BRANCH_ROOM_STATUS_CONFLICT(4090, "Trạng thái thuê ngoài/sửa chữa mâu thuẫn với lượt thuê đang có ở phòng này.", HttpStatus.CONFLICT),
     LISTING_ROOM_INVALID(4091, "Phòng được chọn không hợp lệ hoặc không còn trong sơ đồ chi nhánh. Chỉ được gắn phòng khi tạo tin mới; vui lòng chọn lại phòng.", HttpStatus.BAD_REQUEST),
     BRANCH_ASSIGNMENT_INVALID(4092, "Yêu cầu liên kết phòng không hợp lệ", HttpStatus.BAD_REQUEST),
-    BRANCH_LAYOUT_LINKS_CHANGED(4093, "Các liên kết tin đăng/hợp đồng của phòng bị bỏ đã thay đổi so với lúc bạn xem. Vui lòng tải lại rồi xác nhận lại.", HttpStatus.CONFLICT);
+    BRANCH_LAYOUT_LINKS_CHANGED(4093, "Các liên kết tin đăng/hợp đồng của phòng bị bỏ đã thay đổi so với lúc bạn xem. Vui lòng tải lại rồi xác nhận lại.", HttpStatus.CONFLICT),
+    PRICE_NEGOTIATION_NOT_FOUND(4100, "Không tìm thấy đề xuất giá.", HttpStatus.NOT_FOUND),
+    PRICE_NEGOTIATION_FORBIDDEN(4101, "Bạn không có quyền thao tác với đề xuất giá này.", HttpStatus.FORBIDDEN),
+    PRICE_NEGOTIATION_NOT_ALLOWED(4102, "Tin đăng này không nhận thương lượng giá.", HttpStatus.CONFLICT),
+    PRICE_NEGOTIATION_ALREADY_EXISTS(4103, "Bạn đã có một đề xuất giá đang chờ chủ nhà phản hồi cho tin đăng này.", HttpStatus.CONFLICT),
+    PRICE_NEGOTIATION_AMOUNT_INVALID(4104, "Mức giá đề xuất không hợp lệ.", HttpStatus.BAD_REQUEST),
+    INVALID_PRICE_NEGOTIATION_STATUS(4105, "Đề xuất giá không còn ở trạng thái chờ phản hồi.", HttpStatus.CONFLICT),
+    PRICE_NEGOTIATION_PRICE_CHANGED(4106, "Giá của tin đăng đã thay đổi, đề xuất này không còn thấp hơn giá hiện tại.", HttpStatus.CONFLICT);
 
     private final int code;
     private final String message;

@@ -43,6 +43,8 @@ public class ListingStatusService {
     private ListingNotificationWriter notifications;
     @org.springframework.beans.factory.annotation.Autowired
     private ListingFavoriteRepository favorites;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PriceNegotiationService priceNegotiations;
     private final int publicationDurationDays;
 
     public ListingStatusService(
@@ -371,6 +373,7 @@ public class ListingStatusService {
 
     private void cancelAppointmentsIfUnavailable(Listing listing, ListingStatus previous, ListingStatus target, String actorId) {
         if (previous == ListingStatus.PUBLISHED && target != ListingStatus.PUBLISHED) {
+            if (priceNegotiations != null) priceNegotiations.expirePendingForListing(listing.getId());
             favorites.findActiveUserIdsByListingId(listing.getId()).forEach(recipient ->
                     notifications.enqueueSavedUnavailable(listing, recipient, actorId));
         }
