@@ -8,6 +8,7 @@ import com.hs.listing.dto.request.CreatePriceNegotiationRequest;
 import com.hs.listing.dto.request.RejectPriceNegotiationRequest;
 import com.hs.listing.dto.response.PriceNegotiationResponse;
 import com.hs.listing.model.Listing;
+import com.hs.listing.model.ListingMedia;
 import com.hs.listing.model.ListingStatusHistory;
 import com.hs.listing.model.PriceNegotiation;
 import com.hs.listing.model.constant.ListingStatus;
@@ -19,8 +20,14 @@ import com.hs.listing.notification.PriceNegotiationNotificationWriter.Side;
 import com.hs.listing.repository.ListingRepository;
 import com.hs.listing.repository.ListingStatusHistoryRepository;
 import com.hs.listing.repository.PriceNegotiationRepository;
+import com.hs.storage.config.StorageProperties;
+import com.hs.storage.model.StorageObject;
+import com.hs.storage.model.constant.StorageVisibility;
 import com.hs.user.model.User;
+import com.hs.user.model.constant.KycStatus;
+import com.hs.user.repository.KycVerificationRepository;
 import com.hs.user.repository.UserRepository;
+import com.hs.user.service.kyc.KycPolicy;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import lombok.extern.slf4j.Slf4j;
@@ -38,8 +45,15 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -50,6 +64,8 @@ import java.util.stream.Collectors;
 public class PriceNegotiationService {
 
     static final String AUTO_REJECT_REASON = "Chủ nhà đã chấp thuận mức giá khác cho tin đăng này.";
+    static final String INVALID_STATUS_MESSAGE = "Trạng thái đề xuất giá không hợp lệ. Giá trị hợp lệ: "
+            + EnumSet.allOf(PriceNegotiationStatus.class).stream().map(Enum::name).collect(Collectors.joining(", ")) + ".";
     static final String LISTING_UNAVAILABLE_REASON = "Tin đăng không còn nhận thương lượng giá.";
     private static final BigDecimal TEN = BigDecimal.TEN;
     private static final BigDecimal SEVEN = BigDecimal.valueOf(7);
@@ -59,18 +75,23 @@ public class PriceNegotiationService {
     private final ListingStatusHistoryRepository historyRepository;
     private final UserRepository userRepository;
     private final PriceNegotiationNotificationWriter notifications;
+    private final KycVerificationRepository kycRepository;
+    private final StorageProperties storageProperties;
     @Autowired(required = false) private PlatformTransactionManager transactionManager;
     @Autowired(required = false) private com.hs.common.time.BillingTime businessTime;
     @Value("${price-negotiation.expiration-hours:72}") private long expirationHours = 72;
 
     public PriceNegotiationService(PriceNegotiationRepository negotiations, ListingRepository listingRepository,
             ListingStatusHistoryRepository historyRepository, UserRepository userRepository,
-            PriceNegotiationNotificationWriter notifications) {
+            PriceNegotiationNotificationWriter notifications, KycVerificationRepository kycRepository,
+            StorageProperties storageProperties) {
         this.negotiations = negotiations;
         this.listingRepository = listingRepository;
         this.historyRepository = historyRepository;
         this.userRepository = userRepository;
         this.notifications = notifications;
+        this.kycRepository = kycRepository;
+        this.storageProperties = storageProperties;
     }
 
     private Instant now() { return businessTime == null ? Instant.now() : businessTime.now(); }
@@ -188,22 +209,55 @@ public class PriceNegotiationService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<PriceNegotiationResponse> getMine(String renterId, int page, int size) {
+    public PageResponse<PriceNegotiationResponse> getMine(String renterId, String statuses, int page, int size) {
         if (renterId == null || renterId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
-        return page((root, q, cb) -> cb.and(cb.equal(root.get("renterId"), renterId), cb.isTrue(root.get("active"))), page, size);
+        Set<PriceNegotiationStatus> wanted = parseStatuses(statuses);
+        return page((root, q, cb) -> {
+            List<Predicate> p = new ArrayList<>();
+            p.add(cb.equal(root.get("renterId"), renterId));
+            p.add(cb.isTrue(root.get("active")));
+            if (wanted != null) p.add(root.get("status").in(wanted));
+            return cb.and(p.toArray(new Predicate[0]));
+        }, page, size);
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<PriceNegotiationResponse> getOwner(String ownerId, String listingId, PriceNegotiationStatus status, int page, int size) {
+    public PageResponse<PriceNegotiationResponse> getOwner(String ownerId, String listingId, String statuses, int page, int size) {
         if (ownerId == null || ownerId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        Set<PriceNegotiationStatus> wanted = parseStatuses(statuses);
         return page((root, q, cb) -> {
             List<Predicate> p = new ArrayList<>();
             p.add(cb.equal(root.get("ownerId"), ownerId));
             p.add(cb.isTrue(root.get("active")));
             if (listingId != null && !listingId.isBlank()) p.add(cb.equal(root.get("listing").get("id"), listingId));
-            if (status != null) p.add(cb.equal(root.get("status"), status));
+            if (wanted != null) p.add(root.get("status").in(wanted));
             return cb.and(p.toArray(new Predicate[0]));
         }, page, size);
+    }
+
+    /** Comma-separated statuses, e.g. "REJECTED,AUTO_REJECTED"; null/blank means all statuses. */
+    static Set<PriceNegotiationStatus> parseStatuses(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        Set<PriceNegotiationStatus> out = EnumSet.noneOf(PriceNegotiationStatus.class);
+        for (String part : raw.split(",")) {
+            String v = part.trim();
+            if (v.isEmpty()) continue;
+            try { out.add(PriceNegotiationStatus.valueOf(v.toUpperCase(Locale.ROOT))); }
+            catch (IllegalArgumentException e) {
+                throw new AppException(ErrorCode.INVALID_REQUEST, INVALID_STATUS_MESSAGE);
+            }
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    /** Readable only by the listing owner or the renter; anyone else gets not-found so existence is not leaked. */
+    @Transactional(readOnly = true)
+    public PriceNegotiationResponse getById(String userId, String negotiationId) {
+        if (userId == null || userId.isBlank()) throw new AppException(ErrorCode.UNAUTHENTICATED);
+        return negotiations.findById(negotiationId)
+                .filter(n -> userId.equals(n.getOwnerId()) || userId.equals(n.getRenterId()))
+                .map(this::toResponse)
+                .orElseThrow(() -> new AppException(ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND));
     }
 
     @Transactional(readOnly = true)
@@ -220,8 +274,8 @@ public class PriceNegotiationService {
         };
         var pageable = PageRequest.of(Math.max(page - 1, 0), Math.min(Math.max(size, 1), 50), Sort.by(Sort.Order.desc("createdAt")));
         var result = negotiations.findAll(spec, pageable);
-        Map<String, String> names = renterNames(result.getContent().stream().map(PriceNegotiation::getRenterId).distinct().toList());
-        return new PageResponse<>(result.map(n -> toResponse(n, names.get(n.getRenterId()))));
+        Lookups lookups = lookups(result.getContent());
+        return new PageResponse<>(result.map(n -> toResponse(n, lookups)));
     }
 
     // Expiry: one row per transaction so a failing row cannot roll back the batch.
@@ -264,9 +318,36 @@ public class PriceNegotiationService {
         return pending.size();
     }
 
-    private Map<String, String> renterNames(List<String> ids) {
-        if (ids.isEmpty()) return Map.of();
-        return userRepository.findAllById(ids).stream().collect(Collectors.toMap(User::getId, PriceNegotiationService::displayName));
+    /** Batch-loaded side data for a set of negotiations: three queries in total, whatever the page size. */
+    private record Lookups(Map<String, User> renters, Set<String> verified, Map<String, String> thumbnails) {}
+
+    private Lookups lookups(List<PriceNegotiation> list) {
+        if (list.isEmpty()) return new Lookups(Map.of(), Set.of(), Map.of());
+        List<String> renterIds = list.stream().map(PriceNegotiation::getRenterId).distinct().toList();
+        List<String> listingIds = list.stream().map(PriceNegotiation::getListing).filter(Objects::nonNull)
+                .map(Listing::getId).distinct().toList();
+        Map<String, User> renters = userRepository.findAllById(renterIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
+        Set<String> verified = new HashSet<>(kycRepository.findUserIdsByProviderInAndStatus(
+                renterIds, KycPolicy.ACCEPTED_PROVIDERS, KycStatus.VERIFIED));
+        return new Lookups(renters, verified, listingIds.isEmpty() ? Map.of() : thumbnails(listingIds));
+    }
+
+    // Same pick as the public listing summary cover: cover image first, then by sort order, first public URL.
+    private Map<String, String> thumbnails(List<String> listingIds) {
+        Map<String, String> out = new HashMap<>();
+        listingRepository.findImagesByListingIds(listingIds).stream()
+                .sorted(Comparator.comparing(ListingMedia::isCover).reversed().thenComparing(ListingMedia::getSortOrder))
+                .forEach(m -> {
+                    String url = publicUrl(m.getStorageObject());
+                    if (url != null) out.putIfAbsent(m.getListing().getId(), url);
+                });
+        return out;
+    }
+
+    private String publicUrl(StorageObject o) {
+        if (o == null || o.getVisibility() != StorageVisibility.PUBLIC) return null;
+        return "https://%s.s3.%s.amazonaws.com/%s".formatted(o.getBucketName(), storageProperties.region(), o.getObjectKey());
     }
 
     private static String displayName(User u) {
@@ -277,18 +358,20 @@ public class PriceNegotiationService {
     }
 
     private PriceNegotiationResponse toResponse(PriceNegotiation n) {
-        return toResponse(n, renterNames(List.of(n.getRenterId())).get(n.getRenterId()));
+        return toResponse(n, lookups(List.of(n)));
     }
 
-    private PriceNegotiationResponse toResponse(PriceNegotiation n, String renterName) {
+    // Callers are scoped to the listing owner or the renter themself, so renter avatar/verified may be exposed.
+    private PriceNegotiationResponse toResponse(PriceNegotiation n, Lookups lookups) {
         Listing l = n.getListing();
+        User renter = lookups.renters().get(n.getRenterId());
         return PriceNegotiationResponse.builder()
                 .id(n.getId())
                 .listingId(l != null ? l.getId() : null)
                 .listingTitle(l != null ? l.getTitle() : null)
                 .ownerId(n.getOwnerId())
                 .renterId(n.getRenterId())
-                .renterName(renterName)
+                .renterName(renter != null ? displayName(renter) : null)
                 .proposedAmount(n.getProposedAmount())
                 .listingPriceAtRequest(n.getListingPriceAtRequest())
                 .currentListingPrice(l != null ? l.getPriceAmount() : null)
@@ -298,6 +381,10 @@ public class PriceNegotiationService {
                 .respondBy(n.getRespondBy())
                 .respondedAt(n.getRespondedAt())
                 .createdAt(n.getCreatedAt())
+                .listingSlug(l != null ? l.getSlug() : null)
+                .listingThumbnailUrl(l != null ? lookups.thumbnails().get(l.getId()) : null)
+                .renterAvatarUrl(renter != null ? renter.getAvatarUrl() : null)
+                .renterVerified(lookups.verified().contains(n.getRenterId()))
                 .build();
     }
 }

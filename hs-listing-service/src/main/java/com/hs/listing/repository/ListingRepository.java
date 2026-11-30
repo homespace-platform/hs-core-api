@@ -18,6 +18,11 @@ public interface ListingRepository extends JpaRepository<Listing, String>, JpaSp
     boolean existsBySlug(String slug);
     @org.springframework.data.jpa.repository.Query("SELECT l.id FROM Listing l WHERE l.slug = :slug AND l.active = true")
     Optional<String> findIdBySlugAndActiveTrue(@org.springframework.data.repository.query.Param("slug") String slug);
+    /** Image media of many listings with their storage objects, in one query (for list thumbnails). */
+    @org.springframework.data.jpa.repository.Query("SELECT m FROM ListingMedia m JOIN FETCH m.storageObject "
+            + "WHERE m.listing.id IN :listingIds AND m.mediaType = com.hs.listing.model.constant.ListingEnums.MediaType.IMAGE")
+    List<com.hs.listing.model.ListingMedia> findImagesByListingIds(
+            @org.springframework.data.repository.query.Param("listingIds") Collection<String> listingIds);
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("SELECT l FROM Listing l WHERE l.id = :id AND l.active = true")
     Optional<Listing> findByIdForAppointmentCreation(@org.springframework.data.repository.query.Param("id") String id);

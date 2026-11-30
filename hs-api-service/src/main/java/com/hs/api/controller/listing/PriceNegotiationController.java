@@ -10,7 +10,6 @@ import com.hs.common.dto.PageResponse;
 import com.hs.listing.dto.request.CreatePriceNegotiationRequest;
 import com.hs.listing.dto.request.RejectPriceNegotiationRequest;
 import com.hs.listing.dto.response.PriceNegotiationResponse;
-import com.hs.listing.model.constant.PriceNegotiationStatus;
 import com.hs.listing.service.PriceNegotiationService;
 import com.hs.user.service.kyc.KycGateService;
 import jakarta.validation.Valid;
@@ -48,9 +47,10 @@ public class PriceNegotiationController {
 
     @GetMapping("/my")
     public PageResponse<PriceNegotiationResponse> getMine(
+            @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
-        return service.getMine(requireUserId(), page, size);
+        return service.getMine(requireUserId(), status, page, size);
     }
 
     @GetMapping("/by-listing/{listingId}/mine")
@@ -58,6 +58,14 @@ public class PriceNegotiationController {
         String userId = optionalUserId();
         return ApiResponse.<PriceNegotiationResponse>builder()
                 .result(userId == null ? null : service.getMineByListing(userId, listingId))
+                .build();
+    }
+
+    // Owner of the listing or the renter only; strangers get 404.
+    @GetMapping("/{id}")
+    public ApiResponse<PriceNegotiationResponse> getById(@PathVariable String id) {
+        return ApiResponse.<PriceNegotiationResponse>builder()
+                .result(service.getById(requireUserId(), id))
                 .build();
     }
 
@@ -74,7 +82,7 @@ public class PriceNegotiationController {
     @GetMapping("/owner")
     public PageResponse<PriceNegotiationResponse> getOwner(
             @RequestParam(required = false) String listingId,
-            @RequestParam(required = false) PriceNegotiationStatus status,
+            @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
         return service.getOwner(requireUserId(), listingId, status, page, size);

@@ -22,5 +22,9 @@ public record PriceNegotiationResponse(
         String rejectReason,
         Instant respondBy,
         Instant respondedAt,
-        Instant createdAt
+        Instant createdAt,
+        String listingSlug,
+        String listingThumbnailUrl,
+        String renterAvatarUrl,
+        boolean renterVerified
 ) {}

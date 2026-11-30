@@ -14,12 +14,24 @@ import com.hs.listing.notification.PriceNegotiationNotificationWriter.Side;
 import com.hs.listing.repository.ListingRepository;
 import com.hs.listing.repository.ListingStatusHistoryRepository;
 import com.hs.listing.repository.PriceNegotiationRepository;
+import com.hs.listing.model.ListingMedia;
+import com.hs.listing.model.constant.ListingEnums.MediaType;
+import com.hs.storage.config.StorageProperties;
+import com.hs.storage.model.StorageObject;
+import com.hs.storage.model.constant.StorageVisibility;
+import com.hs.user.model.User;
+import com.hs.user.repository.KycVerificationRepository;
 import com.hs.user.repository.UserRepository;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Duration;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,12 +45,14 @@ class PriceNegotiationServiceTest {
     ListingStatusHistoryRepository history = mock(ListingStatusHistoryRepository.class);
     UserRepository users = mock(UserRepository.class);
     PriceNegotiationNotificationWriter notes = mock(PriceNegotiationNotificationWriter.class);
-    PriceNegotiationService service = new PriceNegotiationService(repo, listings, history, users, notes);
+    KycVerificationRepository kyc = mock(KycVerificationRepository.class);
+    StorageProperties storage = new StorageProperties("b", "ap-southeast-1", Duration.ofMinutes(5), Duration.ofMinutes(5), null, null);
+    PriceNegotiationService service = new PriceNegotiationService(repo, listings, history, users, notes, kyc, storage);
     Listing listing;
 
     @BeforeEach
     void setup() {
-        listing = Listing.builder().id("l1").ownerId("owner").title("Phòng A").status(ListingStatus.PUBLISHED)
+        listing = Listing.builder().id("l1").slug("phong-a-ab12cd34").ownerId("owner").title("Phòng A").status(ListingStatus.PUBLISHED)
                 .negotiable(true).priceAmount(new BigDecimal("5000000.00")).build();
         when(listings.findByIdForUpdate("l1")).thenReturn(Optional.of(listing));
         when(repo.save(any(PriceNegotiation.class))).thenAnswer(c -> c.getArgument(0));
@@ -171,5 +185,78 @@ class PriceNegotiationServiceTest {
         assertEquals(PriceNegotiationStatus.EXPIRED, n.getStatus());
         verify(notes).enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.RENTER);
         verify(notes, never()).enqueue(n, Event.PRICE_NEGOTIATION_EXPIRED, Side.OWNER);
+    }
+
+    private ListingMedia image(Listing l, String key, int sort, boolean cover, StorageVisibility visibility) {
+        var m = new ListingMedia();
+        m.setListing(l);
+        m.setMediaType(MediaType.IMAGE);
+        m.setSortOrder(sort);
+        m.setCover(cover);
+        m.setStorageObject(StorageObject.builder().bucketName("b").objectKey(key).visibility(visibility).build());
+        return m;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test void ownerPageAddsSlugThumbnailAvatarAndVerifiedInBatch() {
+        var bare = Listing.builder().id("l2").title("Phòng B").priceAmount(new BigDecimal("4000000")).build();
+        var a = pending("n1", "4000000");
+        var b = pending("n2", "4000000");
+        b.setListing(bare);
+        var renter = new User();
+        renter.setId("r-n1");
+        renter.setFirstName("An");
+        renter.setAvatarUrl("https://cdn/a.png");
+        when(repo.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(a, b)));
+        when(users.findAllById(any())).thenReturn(List.of(renter));
+        when(kyc.findUserIdsByProviderInAndStatus(any(), any(), any())).thenReturn(List.of("r-n1"));
+        when(listings.findImagesByListingIds(any())).thenReturn(List.of(
+                image(listing, "second.jpg", 2, false, StorageVisibility.PUBLIC),
+                image(listing, "private-cover.jpg", 0, true, StorageVisibility.PRIVATE),
+                image(listing, "first.jpg", 1, false, StorageVisibility.PUBLIC)));
+
+        var items = service.getOwner("owner", null, "PENDING", 1, 10).getResult();
+
+        var first = items.get(0);
+        assertEquals("phong-a-ab12cd34", first.listingSlug());
+        assertEquals("https://b.s3.ap-southeast-1.amazonaws.com/first.jpg", first.listingThumbnailUrl());
+        assertEquals("https://cdn/a.png", first.renterAvatarUrl());
+        assertEquals("An", first.renterName());
+        assertTrue(first.renterVerified());
+        var second = items.get(1);
+        assertNull(second.listingSlug());
+        assertNull(second.listingThumbnailUrl());
+        assertNull(second.renterAvatarUrl());
+        assertFalse(second.renterVerified());
+        verify(users, times(1)).findAllById(any());
+        verify(kyc, times(1)).findUserIdsByProviderInAndStatus(any(), any(), any());
+        verify(listings, times(1)).findImagesByListingIds(any());
+    }
+
+    @Test void statusFilterAcceptsOneOrManyAndRejectsUnknown() {
+        assertNull(PriceNegotiationService.parseStatuses(null));
+        assertNull(PriceNegotiationService.parseStatuses(" "));
+        assertEquals(EnumSet.of(PriceNegotiationStatus.PENDING), PriceNegotiationService.parseStatuses("PENDING"));
+        assertEquals(EnumSet.of(PriceNegotiationStatus.REJECTED, PriceNegotiationStatus.AUTO_REJECTED),
+                PriceNegotiationService.parseStatuses("REJECTED, AUTO_REJECTED"));
+        var e = assertThrows(AppException.class, () -> service.getOwner("owner", null, "REJECTED,BOGUS", 1, 10));
+        assertEquals(400, e.getStatusCode().value());
+        assertEquals("Trạng thái đề xuất giá không hợp lệ. Giá trị hợp lệ: PENDING, ACCEPTED, REJECTED, AUTO_REJECTED, "
+                + "CANCELLED_BY_RENTER, EXPIRED.", e.getMessage());
+        assertFalse(e.getMessage().contains("BOGUS"));
+        assertThrows(AppException.class, () -> service.getMine("renter", "<script>", 1, 10));
+        verify(repo, never()).findAll(any(Specification.class), any(Pageable.class));
+    }
+
+    @Test void getByIdAllowsOwnerAndRenterOnlyAndHidesFromStrangers() {
+        var n = pending("n1", "4000000");
+        when(repo.findById("n1")).thenReturn(Optional.of(n));
+        when(repo.findById("missing")).thenReturn(Optional.empty());
+        assertEquals("n1", service.getById("owner", "n1").id());
+        var own = service.getById("r-n1", "n1");
+        assertEquals("phong-a-ab12cd34", own.listingSlug());
+        int notFound = ListingErrorCode.PRICE_NEGOTIATION_NOT_FOUND.getCode();
+        assertEquals(notFound, assertThrows(AppException.class, () -> service.getById("stranger", "n1")).getCode());
+        assertEquals(notFound, assertThrows(AppException.class, () -> service.getById("owner", "missing")).getCode());
     }
 }

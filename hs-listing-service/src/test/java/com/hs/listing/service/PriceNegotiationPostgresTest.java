@@ -72,6 +72,8 @@ class PriceNegotiationPostgresTest {
     @Autowired ListingStatusHistoryRepository history;
     @Autowired RentalRequestNotificationOutboxRepository outbox;
     @MockitoBean UserRepository users;
+    @MockitoBean com.hs.user.repository.KycVerificationRepository kyc;
+    @MockitoBean com.hs.storage.config.StorageProperties storage;
 
     @BeforeEach
     void setup() {

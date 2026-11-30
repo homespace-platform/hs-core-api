@@ -30,4 +30,11 @@ public interface KycVerificationRepository extends JpaRepository<KycVerification
 
     boolean existsByUserIdAndProviderInAndStatus(String userId, Collection<KycProvider> providers, KycStatus status);
 
+    /** Batch form of {@link #existsByUserIdAndProviderInAndStatus}: the given users that have a matching verification. */
+    @org.springframework.data.jpa.repository.Query("select distinct k.userId from KycVerification k "
+        + "where k.userId in :userIds and k.provider in :providers and k.status = :status")
+    List<String> findUserIdsByProviderInAndStatus(@org.springframework.data.repository.query.Param("userIds") Collection<String> userIds,
+            @org.springframework.data.repository.query.Param("providers") Collection<KycProvider> providers,
+            @org.springframework.data.repository.query.Param("status") KycStatus status);
+
 }
