@@ -27,6 +27,7 @@ public record AdminListingSummaryResponse(
         Instant updatedAt,
         String pendingEditId,
         ListingStatus operationalStatus,
-        boolean protectedRental
+        boolean protectedRental,
+        String aiReviewVerdict
 ) {
 }

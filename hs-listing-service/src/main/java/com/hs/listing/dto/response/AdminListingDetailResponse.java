@@ -10,6 +10,7 @@ public record AdminListingDetailResponse(
         CreateListingRequest pendingEdit,
         String pendingAddress,
         String reviewError,
-        boolean protectedRental
+        boolean protectedRental,
+        com.hs.listing.dto.ai.AiListingReviewDtos.AdminAiReview aiReview
 ) {
 }

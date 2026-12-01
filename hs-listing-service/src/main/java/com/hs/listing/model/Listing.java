@@ -83,6 +83,17 @@ public class Listing extends BaseEntity {
     private String approvedContractSnapshot;
     @Column(columnDefinition = "text")
     private String editRejectionReason;
+    /** Latest AI moderation verdict; current only while aiReviewKey equals the listing's review key. */
+    @Column(name = "ai_review_key", length = 100)
+    private String aiReviewKey;
+    @Column(name = "ai_review_verdict", length = 16)
+    private String aiReviewVerdict;
+    @Column(name = "ai_review_reasons", columnDefinition = "text")
+    private String aiReviewReasons;
+    @Column(name = "ai_reviewed_at")
+    private Instant aiReviewedAt;
+    @Column(name = "ai_review_model", length = 100)
+    private String aiReviewModel;
     @Version
     private long version;
     @Column(name = "available_from", nullable = false)

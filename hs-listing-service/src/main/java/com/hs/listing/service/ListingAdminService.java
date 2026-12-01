@@ -130,7 +130,8 @@ public class ListingAdminService {
         var detail = review == null ? queryService.toDetail(listing)
                 : queryService.toDetail(review.listing(), ListingAddressResponse.from(review.address()));
         return new AdminListingDetailResponse(detail, history, listing.getPendingEditId(), edit,
-                review == null ? null : review.address().getDisplay(), reviewError, statusService.hasProtectedRental(listing));
+                review == null ? null : review.address().getDisplay(), reviewError, statusService.hasProtectedRental(listing),
+                ListingAiReviewService.adminReview(listing));
     }
 
     @Transactional
@@ -165,7 +166,8 @@ public class ListingAdminService {
                 listing.getPriceUnit(), cover == null ? null : publicUrl(cover.getStorageObject()), address, owner,
                 listing.getSubmittedAt(), listing.getPublishedAt(), listing.getExpiresAt(),
                 listing.getStatusChangedAt(), listing.getStatusChangedBy(),
-                listing.getCreatedAt(), listing.getUpdatedAt(), listing.getPendingEditId(), listing.getOperationalStatus(), statusService.hasProtectedRental(listing));
+                listing.getCreatedAt(), listing.getUpdatedAt(), listing.getPendingEditId(), listing.getOperationalStatus(), statusService.hasProtectedRental(listing),
+                ListingAiReviewService.isCurrent(listing) ? listing.getAiReviewVerdict() : null);
     }
 
     private Sort adminSort(String value) {

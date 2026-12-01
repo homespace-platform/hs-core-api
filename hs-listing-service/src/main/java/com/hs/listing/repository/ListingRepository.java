@@ -82,4 +82,11 @@ public interface ListingRepository extends JpaRepository<Listing, String>, JpaSp
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("SELECT l FROM Listing l WHERE l.id = :id AND l.active = true")
     Optional<Listing> findByIdForUpdate(@org.springframework.data.repository.query.Param("id") String id);
+
+    /** Pending listings not reviewed by AI since their latest submission (every new key also moves submittedAt). */
+    @org.springframework.data.jpa.repository.Query("SELECT l FROM Listing l WHERE l.active = true AND l.status = :status"
+            + " AND (l.aiReviewedAt IS NULL OR (l.submittedAt IS NOT NULL AND l.aiReviewedAt < l.submittedAt))"
+            + " ORDER BY l.submittedAt ASC, l.id ASC")
+    List<Listing> findAiReviewCandidates(@org.springframework.data.repository.query.Param("status") ListingStatus status,
+                                         Pageable pageable);
 }
