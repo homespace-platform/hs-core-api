@@ -101,6 +101,15 @@ class NearbyPostgresTest {
   repo.ensure(A,2000);
   assertEquals("PENDING",query.places(A,2000,null,1,5).syncStatus());
  }
+ @Test void coverageCountsPublicListingsByLatestScanOfTheirCurrentLocation(){
+  assertEquals(List.of(2L,0L,0L,0L),cov());
+  repo.ensure(A,2000);assertEquals(List.of(2L,0L,1L,0L),cov());
+  new NearbyWorker(settings,repo,fake(true),new NearbyCatalog()).process(repo.claim());assertEquals(List.of(2L,1L,0L,0L),cov());
+  jdbc.update("UPDATE listing_addresses SET latitude=latitude+0.001 WHERE listing_id=:id",Map.of("id",A));
+  assertEquals(List.of(2L,0L,0L,0L),cov());
+  onlyA();assertEquals(1L,cov().get(0));
+ }
+ List<Long> cov(){var c=repo.coverage();return List.of("total","done","waiting","failed").stream().map(k->((Number)c.get(k)).longValue()).toList();}
  long count(String table){return jdbc.queryForObject("SELECT count(*) FROM "+table,Map.of(),Long.class);}
  long links(String listing){return jdbc.queryForObject("SELECT count(*) FROM listing_nearby_places WHERE listing_id=:id",Map.of("id",listing),Long.class);}
  void onlyA(){jdbc.update("UPDATE listings SET status='HIDDEN' WHERE id=:id",Map.of("id",B));}

@@ -231,6 +231,14 @@ public class NearbyRepository {
  public List<Map<String,Object>> jobs(int limit){return jdbc.queryForList("""
   SELECT id,listing_id,radius_m,status,attempts,next_attempt_at,last_error_code,updated_at FROM nearby_scan_jobs ORDER BY updated_at DESC LIMIT :limit
   """,Map.of("limit",limit));}
+ /** Public listings with coordinates vs the latest scan state of their current location. */
+ public Map<String,Object> coverage(){return jdbc.queryForMap("""
+  SELECT count(*) total,count(*) FILTER (WHERE j.status IN ('SUCCESS','PARTIAL')) done,
+   count(*) FILTER (WHERE j.status IN ('PENDING','RUNNING','RETRY_WAIT')) waiting,count(*) FILTER (WHERE j.status='FAILED') failed
+  FROM (SELECT l.id,HASH h PUBLIC_LOCATION) p
+  LEFT JOIN LATERAL (SELECT status FROM nearby_scan_jobs j WHERE j.listing_id=p.id AND j.location_hash=p.h
+   AND j.mapping_version=:version ORDER BY j.updated_at DESC LIMIT 1) j ON true
+  """.replace("PUBLIC_LOCATION",PUBLIC_LOCATION).replace("HASH",HASH),Map.of("version",settings.scanVersion()));}
  public boolean cancel(String id){return jdbc.update("UPDATE nearby_scan_jobs SET status='CANCELLED',lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=:id AND status IN ('PENDING','RUNNING','RETRY_WAIT','PARTIAL')",Map.of("id",id))==1;}
  public void purgeExpired() {
   // A zero retention policy also preserves existing snapshots with legacy expiry timestamps.

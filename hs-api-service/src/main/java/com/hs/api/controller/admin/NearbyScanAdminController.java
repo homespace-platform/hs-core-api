@@ -16,7 +16,8 @@ public class NearbyScanAdminController {
  @GetMapping("/nearby-scans")
  public ApiResponse<Map<String,Object>> jobs() {
   return ApiResponse.<Map<String,Object>>builder().result(Map.of("syncEnabled",settings.runnable(),"queryEnabled",settings.readable(),
-   "jobs",settings.runnable()||settings.readable()?repository.jobs(100):List.of())).build();
+   "jobs",settings.runnable()||settings.readable()?repository.jobs(100):List.of(),
+   "coverage",settings.runnable()||settings.readable()?repository.coverage():Map.of())).build();
  }
  @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('NEARBY_SCAN_MANAGE')")
  @PostMapping("/listings/{id}/nearby-scans")
