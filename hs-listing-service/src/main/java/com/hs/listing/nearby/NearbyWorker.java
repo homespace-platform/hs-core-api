@@ -46,7 +46,7 @@ public class NearbyWorker {
    for(int i=0;i<25;i++){String id=hints.poll();if(id==null)break;changed.add(id);}
    for(String id:changed)repo.ensure(id,settings.getScanRadiusM());
    if(wake.getAndSet(false)||lastSweep.plusSeconds(60).isBefore(Instant.now())) {
-    repo.reconcile(settings.getScanRadiusM(),25);lastSweep=Instant.now();
+    repo.reconcile(settings.getScanRadiusM(),settings.getRequestsPerMinute());lastSweep=Instant.now();
    }
    Job job=repo.claim();if(job!=null)process(job);
   }catch(Exception failure){log.warn("nearby_worker_failed errorClass={}",failure.getClass().getSimpleName());}
