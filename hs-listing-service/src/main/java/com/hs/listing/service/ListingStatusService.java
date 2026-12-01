@@ -356,9 +356,10 @@ public class ListingStatusService {
                     : ListingStatus.REJECTED;
         if (target == ListingStatus.PUBLISHED) requireUnoccupied(listing);
         listing.setReviewOperationalStatus(null); listing.setReviewOriginStatus(null);
-        change(listing, target, (approve ? "Đã duyệt nội dung " : "Từ chối nội dung ") + listing.getPendingEditId()
-                + (reason == null || reason.isBlank() ? "" : ": " + reason.trim()), actorId, ListingStatusActorType.ADMIN, false,
-                false);
+        // Shown to the owner: the reason alone, never the internal edit id.
+        change(listing, target, reason == null || reason.isBlank()
+                        ? (approve ? "Đã duyệt nội dung chỉnh sửa." : "Từ chối nội dung chỉnh sửa.") : reason.trim(),
+                actorId, ListingStatusActorType.ADMIN, false, false);
         cancelAppointmentsIfUnavailable(listing,operational,target,actorId);
     }
 
