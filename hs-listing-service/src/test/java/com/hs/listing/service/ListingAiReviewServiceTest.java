@@ -122,7 +122,8 @@ class ListingAiReviewServiceTest {
 
     @Test void invalidInputIsBadRequest() {
         for (var bad : List.of(new ReviewRequest(" ", "MANUAL", false, null, null),
-                new ReviewRequest("k", "REJECT", false, null, null),
+                new ReviewRequest("k", "BOGUS", false, null, null),
+                new ReviewRequest("k", "REJECT", false, List.of(), null),
                 new ReviewRequest("k", "MANUAL", null, null, null),
                 new ReviewRequest("k", "MANUAL", false, java.util.Collections.nCopies(11, "x"), null),
                 new ReviewRequest("k", "MANUAL", false, List.of("x".repeat(301)), null))) {
@@ -179,5 +180,75 @@ class ListingAiReviewServiceTest {
         assertEquals("MANUAL", listing.getAiReviewVerdict());
         assertTrue(listing.getAiReviewReasons().contains("Hết thời hạn đăng"));
         verify(listings).save(listing);
+    }
+
+    @Test void rejectOfANewListingUsesTheAdminRejectPathEvenWithoutAutoApply() {
+        var listing = pending("l"); lock(listing);
+        var result = service.review("l", new ReviewRequest("submit:" + SUBMITTED, "REJECT", false,
+                List.of("Ảnh không liên quan", "Giá sai"), "m"));
+        assertTrue(result.applied());
+        assertEquals("REJECT", listing.getAiReviewVerdict()); assertEquals("submit:" + SUBMITTED, listing.getAiReviewKey());
+        assertEquals("Ảnh không liên quan\nGiá sai", listing.getAiReviewReasons()); assertEquals("m", listing.getAiReviewModel());
+        verify(admin).changeStatus("SYSTEM", "l", ListingStatus.REJECTED,
+                "Tin bị từ chối tự động: Ảnh không liên quan; Giá sai");
+        verify(admin, never()).decideEdit(any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test void rejectThroughTheRealAdminPathReleasesTheMembershipReservation() {
+        var history = mock(com.hs.listing.repository.ListingStatusHistoryRepository.class);
+        var status = new ListingStatusService(listings, history, mock(ViewingAppointmentService.class), 30);
+        var memberships = mock(com.hs.listing.membership.MembershipService.class);
+        var outbox = mock(com.hs.listing.notification.ListingNotificationOutboxRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(status, "memberships", memberships);
+        org.springframework.test.util.ReflectionTestUtils.setField(status, "notifications",
+                new com.hs.listing.notification.ListingNotificationWriter(outbox, "test.notifications"));
+        org.springframework.test.util.ReflectionTestUtils.setField(status, "favorites",
+                mock(com.hs.listing.repository.ListingFavoriteRepository.class));
+        var realAdmin = new ListingAdminService(listings, history, query, status, content, null, null, null);
+        var ai = new ListingAiReviewService(listings, content, realAdmin, query, kyc, mock(PlatformTransactionManager.class));
+        var listing = pending("l"); listing.setPublicationReservation("FREE"); lock(listing);
+
+        var result = ai.review("l", new ReviewRequest("submit:" + SUBMITTED, "REJECT", false, List.of("Lừa đảo"), null));
+
+        assertTrue(result.applied()); assertEquals("REJECTED", result.status());
+        verify(memberships).finish(listing, false);
+        verify(memberships, never()).finish(listing, true);
+        verify(history).save(argThat(h -> h.getToStatus() == ListingStatus.REJECTED
+                && "Tin bị từ chối tự động: Lừa đảo".equals(h.getReason())));
+        verify(outbox).save(any());
+    }
+
+    @Test void rejectOfAPendingEditRejectsThatEdit() {
+        var listing = pending("l"); listing.setPendingEditId("edit-1"); lock(listing);
+        var result = service.review("l", new ReviewRequest("edit-1", "REJECT", false, List.of("Sai địa chỉ"), null));
+        assertTrue(result.applied()); assertEquals("REJECT", listing.getAiReviewVerdict());
+        verify(admin).decideEdit("SYSTEM", "l", "edit-1", false, "Tin bị từ chối tự động: Sai địa chỉ");
+        verify(admin, never()).changeStatus(any(), any(), any(), any());
+    }
+
+    @Test void rejectWithAStaleKeyIsAConflict() {
+        var listing = pending("l"); lock(listing);
+        var stale = assertThrows(AppException.class, () ->
+                service.review("l", new ReviewRequest("submit:old", "REJECT", true, List.of("x"), null)));
+        assertEquals(HttpStatus.CONFLICT, stale.getStatusCode());
+        assertNull(listing.getAiReviewVerdict()); verifyNoInteractions(admin);
+    }
+
+    @Test void refusedRejectionKeepsTheListingPendingAsManual() {
+        var listing = pending("l"); lock(listing);
+        when(admin.changeStatus(any(), any(), any(), any()))
+                .thenThrow(new AppException(409, "Đang có hợp đồng", HttpStatus.CONFLICT));
+        var result = service.review("l", new ReviewRequest("submit:" + SUBMITTED, "REJECT", true, List.of("x"), null));
+        assertFalse(result.applied()); assertEquals("PENDING_REVIEW", result.status());
+        assertEquals("MANUAL", listing.getAiReviewVerdict());
+        assertEquals("Không thể tự động từ chối: Đang có hợp đồng", listing.getAiReviewReasons());
+    }
+
+    @Test void rejectReasonIsCutToTheAdminReasonLimit() {
+        var reasons = java.util.Collections.nCopies(10, "y".repeat(300));
+        String reason = ListingAiReviewService.rejectReason(reasons);
+        assertEquals(1000, reason.length());
+        assertTrue(reason.startsWith("Tin bị từ chối tự động: yyy")); assertTrue(reason.endsWith("y…"));
+        assertEquals("Tin bị từ chối tự động: a; b", ListingAiReviewService.rejectReason(List.of("a", "b")));
     }
 }

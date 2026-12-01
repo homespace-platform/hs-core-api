@@ -28,14 +28,17 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.Function;
 
-/** AI pre-moderation of PENDING_REVIEW listings. Approval always runs through the admin methods. */
+/** AI pre-moderation of PENDING_REVIEW listings. Approval and rejection always run through the admin methods. */
 @Slf4j
 @Service
 public class ListingAiReviewService {
     public static final String SYSTEM_ACTOR = "SYSTEM";
     static final String AUTO_APPROVE_REASON = "Tự động duyệt bởi AI";
     static final String UNREADABLE_REASON = "AI không đọc được nội dung tin, cần admin duyệt.";
-    private static final Set<String> VERDICTS = Set.of("APPROVE", "MANUAL");
+    static final String AUTO_REJECT_PREFIX = "Tin bị từ chối tự động: ";
+    /** Smallest admin moderation reason limit (edit decision @Size(max = 1000); status change allows 2000). */
+    static final int MAX_DECISION_REASON = 1000;
+    private static final Set<String> VERDICTS = Set.of("APPROVE", "MANUAL", "REJECT");
 
     private final ListingRepository listingRepository;
     private final ListingService listingService;
@@ -110,7 +113,9 @@ public class ListingAiReviewService {
         List<String> reasons = request.reasons() == null ? List.of()
                 : request.reasons().stream().map(r -> r.replaceAll("\\s*[\\r\\n]+\\s*", " ").trim()).toList();
         String model = request.model() == null || request.model().isBlank() ? null : request.model().trim();
-        boolean apply = "APPROVE".equals(request.verdict()) && Boolean.TRUE.equals(request.autoApply());
+        boolean reject = "REJECT".equals(request.verdict());
+        // autoApply only gates auto-approval; a REJECT verdict is always applied.
+        boolean apply = reject || ("APPROVE".equals(request.verdict()) && Boolean.TRUE.equals(request.autoApply()));
         try {
             return transaction.execute(tx -> {
                 Listing listing = lockCurrent(listingId, request.reviewKey());
@@ -120,16 +125,20 @@ public class ListingAiReviewService {
                     return new ReviewResult(false, listing.getStatus().name());
                 }
                 String editId = listing.getPendingEditId();
+                String reason = reject ? rejectReason(reasons) : AUTO_APPROVE_REASON;
                 try {
-                    if (editId != null) adminService.decideEdit(SYSTEM_ACTOR, listingId, editId, true, AUTO_APPROVE_REASON);
-                    else adminService.changeStatus(SYSTEM_ACTOR, listingId, ListingStatus.PUBLISHED, AUTO_APPROVE_REASON);
+                    // Rejecting a NEW submission via changeStatus(REJECTED) releases its membership reservation.
+                    if (editId != null) adminService.decideEdit(SYSTEM_ACTOR, listingId, editId, !reject, reason);
+                    else adminService.changeStatus(SYSTEM_ACTOR, listingId,
+                            reject ? ListingStatus.REJECTED : ListingStatus.PUBLISHED, reason);
                 } catch (AppException e) {
                     throw new ApprovalRejected(e); // rolls back every partial approval change
                 }
                 return new ReviewResult(true, listing.getStatus().name()); // same managed entity the admin path changed
             });
         } catch (ApprovalRejected rejected) {
-            String why = "Không thể tự động duyệt: " + rejected.getCause().getMessage();
+            String why = (reject ? "Không thể tự động từ chối: " : "Không thể tự động duyệt: ")
+                    + rejected.getCause().getMessage();
             return transaction.execute(tx -> {
                 Listing listing = lockCurrent(listingId, request.reviewKey());
                 store(listing, request.reviewKey(), "MANUAL", List.of(why.length() > 300 ? why.substring(0, 300) : why), model);
@@ -162,6 +171,11 @@ public class ListingAiReviewService {
         return listing;
     }
 
+    static String rejectReason(List<String> reasons) {
+        String text = (AUTO_REJECT_PREFIX + String.join("; ", reasons)).trim();
+        return text.length() <= MAX_DECISION_REASON ? text : text.substring(0, MAX_DECISION_REASON - 1) + "…";
+    }
+
     private static void store(Listing listing, String key, String verdict, List<String> reasons, String model) {
         listing.setAiReviewKey(key);
         listing.setAiReviewVerdict(verdict);
@@ -174,7 +188,9 @@ public class ListingAiReviewService {
         if (r == null || r.reviewKey() == null || r.reviewKey().isBlank() || r.reviewKey().length() > 100)
             throw badRequest("reviewKey is required (max 100 characters)");
         if (r.verdict() == null || !VERDICTS.contains(r.verdict()))
-            throw badRequest("verdict must be APPROVE or MANUAL");
+            throw badRequest("verdict must be APPROVE, MANUAL or REJECT");
+        if ("REJECT".equals(r.verdict()) && (r.reasons() == null || r.reasons().isEmpty()))
+            throw badRequest("reasons: REJECT needs at least one reason");
         if (r.autoApply() == null) throw badRequest("autoApply is required");
         if (r.reasons() != null) {
             if (r.reasons().size() > 10) throw badRequest("reasons: at most 10 items");
@@ -250,7 +266,7 @@ public class ListingAiReviewService {
         return value == null ? null : value.name();
     }
 
-    /** Business refusal of the admin approval path; carried out of the transaction so it rolls back. */
+    /** Business refusal of the admin approve/reject path; carried out of the transaction so it rolls back. */
     private static final class ApprovalRejected extends RuntimeException {
         ApprovalRejected(AppException cause) { super(cause); }
     }
