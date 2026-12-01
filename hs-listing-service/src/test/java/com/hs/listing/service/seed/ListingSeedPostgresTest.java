@@ -220,6 +220,9 @@ class ListingSeedPostgresTest {
             properties.load(reader);
         }
         properties.setProperty("MAP_TOMTOM_API_KEY","offline-seed-test-only");
+        properties.setProperty("NEARBY_SYNC_ENABLED","false");
+        properties.setProperty("NEARBY_POLL_DELAY_MS","5000");
+        properties.setProperty("NEARBY_REQUESTS_PER_MINUTE","40");
         properties.setProperty("nearby.sync-enabled","true");
         properties.setProperty("nearby.query-enabled","true");
         properties.setProperty("nearby.tomtom.license-approved","true");

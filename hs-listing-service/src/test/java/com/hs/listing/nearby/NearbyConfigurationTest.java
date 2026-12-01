@@ -23,6 +23,9 @@ class NearbyConfigurationTest {
         } catch (Exception error) { throw new IllegalStateException(error); }
         // Offline fixture: never load the developer's .env or system credentials.
         properties.setProperty("MAP_TOMTOM_API_KEY", "offline-test-only");
+        properties.setProperty("NEARBY_SYNC_ENABLED", "false");
+        properties.setProperty("NEARBY_POLL_DELAY_MS", "5000");
+        properties.setProperty("NEARBY_REQUESTS_PER_MINUTE", "40");
         return properties;
     }
 
