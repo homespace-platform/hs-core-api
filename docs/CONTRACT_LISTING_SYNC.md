@@ -80,7 +80,7 @@ Kết quả lần triển khai: **239 test backend**, **34 test logic/component 
 
 Lần sửa lỗi chặn edit: **321 test backend** qua (57 Listing/chỗ xe + 264 hợp đồng/hóa đơn), gồm đổi mã phòng qua admin nhưng giữ trạng thái, chuyển chỗ xe giữa chi nhánh và giữ nguyên chi nhánh đích của phụ lục khi Listing đổi tiếp. Web bổ sung test lỗi `409` giữ form/thử lại và `4012` khóa đúng; browser desktop/mobile kiểm tra mã phòng mới đã duyệt, nguồn phụ lục và Lưu tự kết xuất bằng API giả lập.
 
-Khởi tạo CSDL dev mới: dừng Core trước khi người vận hành reset CSDL, rồi khởi động Core với `JPA_DDL_AUTO=update` để Hibernate tạo schema theo entity hiện tại và bootstrap tài khoản/catalog. Sau khi Core khởi động thành công, chạy seed chính `hs-infra/postgres/seed/listings_seed_hcm.sql` theo README của seed. Không cần SQL vá cột riêng cho đồng bộ Listing; các trường mới đã được ánh xạ trong `Listing`, `ContractRevision`, `ContractAmendment`. `validate/none` không tạo schema trên CSDL trống. Việc reset CSDL và chạy seed do người vận hành thực hiện.
+Khởi tạo CSDL dev mới: dừng Core trước khi người vận hành reset CSDL, rồi khởi động Core với `JPA_DDL_AUTO=update` để Hibernate tạo schema theo entity hiện tại và bootstrap tài khoản/catalog. Sau khi Core khởi động thành công, chạy 3 file seed trong `hs-machine-learning/price/data/prepared_sql/` theo `hs-machine-learning/docs/HUONG_DAN_TRAIN.md`. Không cần SQL vá cột riêng cho đồng bộ Listing; các trường mới đã được ánh xạ trong `Listing`, `ContractRevision`, `ContractAmendment`. `validate/none` không tạo schema trên CSDL trống. Việc reset CSDL và chạy seed do người vận hành thực hiện.
 
 ### Nghiệm thu trạng thái duyệt tin — 06/11/2026
 

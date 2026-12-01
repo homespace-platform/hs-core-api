@@ -24,6 +24,6 @@ Template cũ chưa có marker: in policy trong khối thỏa thuận để khôn
 
 ## Reset và kiểm thử
 
-Người dùng tự reset DB; tác vụ không drop DB. Sau reset, khởi động Core để JPA tạo bảng/initializer tạo catalog rồi chạy hs-infra/postgres/seed/listings_seed_hcm.sql. Seed chọn policy theo catalog/category, sinh giá trị hợp lệ đa dạng; không có phạt. Không seed trước bootstrap Core.
+Người dùng tự reset DB; tác vụ không drop DB. Sau reset, khởi động Core để JPA tạo bảng/initializer tạo catalog rồi chạy 3 file seed trong hs-machine-learning/price/data/prepared_sql/. Seed chọn policy theo catalog/category, sinh giá trị hợp lệ đa dạng; không có phạt. Không seed trước bootstrap Core.
 
 Kiểm tra tạo/sửa/nhân bản cả ba loại, đổi category không gửi field loại khác, thiếu required bị chặn. Xem detail/preview, gửi yêu cầu thuê, đối chiếu snapshot khi Listing đổi về sau. Trên DRAFT nhập phạt và công tơ; Listing không có phạt. Kiểm tra Word/cảnh báo template cũ. Khi ACTIVE, chỉnh policy qua phụ lục, đối chiếu trước/sau và đủ hai chữ ký; dữ liệu gốc giữ nguyên.
