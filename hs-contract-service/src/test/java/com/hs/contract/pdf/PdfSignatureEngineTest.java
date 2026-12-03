@@ -33,6 +33,7 @@ class PdfSignatureEngineTest {
             source = engine.addSignaturePage(out.toByteArray());
         }
 
+        assertSignatureFields(source, false, false);
         byte[] landlord = sign(engine, source, "LANDLORD");
         assertEquals(1, engine.verifySignatures(landlord).size());
         assertTrue(engine.verifySignatures(landlord).getFirst().valid());
@@ -85,6 +86,21 @@ class PdfSignatureEngineTest {
             assertNotNull(tenant);
             assertEquals(landlordSigned, landlord.getSignature() != null);
             assertEquals(tenantSigned, tenant.getSignature() != null);
+            assertAppearance(landlord, landlordSigned);
+            assertAppearance(tenant, tenantSigned);
+        }
+    }
+
+    private void assertAppearance(PDSignatureField field, boolean signed) throws IOException {
+        var widget = field.getWidgets().getFirst();
+        assertTrue(widget.getRectangle().getWidth() > 0, field.getFullyQualifiedName() + " " + widget.getRectangle());
+        assertTrue(widget.getRectangle().getHeight() > 0, field.getFullyQualifiedName() + " " + widget.getRectangle());
+        if (signed) {
+            var appearance = widget.getAppearance().getNormalAppearance().getAppearanceStream();
+            assertTrue(appearance.getBBox().getWidth() > 0);
+            try (var content = appearance.getCOSObject().createInputStream()) {
+                assertTrue(content.readAllBytes().length > 0);
+            }
         }
     }
 
@@ -100,7 +116,8 @@ class PdfSignatureEngineTest {
                 builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(keys.getPrivate())));
 
         var prepared = engine.prepareForSigning(pdf,
-                new PdfSignatureEngine.SigningParams("Lease", "Viet Nam", null, role, role));
+                new PdfSignatureEngine.SigningParams("Lease", "Viet Nam", null,
+                        "CN=Nguyễn Văn A " + role + ",UID=012345678901", role));
         long[] range = prepared.byteRange();
         Signature signer = Signature.getInstance("SHA256withRSA");
         signer.initSign(keys.getPrivate());

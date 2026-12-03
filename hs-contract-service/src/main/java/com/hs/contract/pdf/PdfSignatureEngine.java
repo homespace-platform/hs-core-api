@@ -10,15 +10,21 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDDocumentCatalog;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureInterface;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureOptions;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget;
 import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
 import org.apache.pdfbox.pdmodel.interactive.form.PDSignatureField;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.bouncycastle.cert.jcajce.JcaCertStore;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
@@ -36,7 +42,11 @@ import java.nio.charset.StandardCharsets;
 import java.awt.Color;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
+import javax.naming.InvalidNameException;
+import javax.naming.ldap.LdapName;
 
 /**
  * Engine ký PDF hai bước:
@@ -73,6 +83,10 @@ public class PdfSignatureEngine {
     private static final float SIGNATURE_BOX_HEIGHT = 135f;
     private static final float SIGNATURE_BOX_GAP = 24f;
     private static final float SIGNATURE_MARKER_INSET_X = 12f;
+    private static final float SIGNATURE_APPEARANCE_BOTTOM = SIGNATURE_BOX_BOTTOM + 32f;
+    private static final float SIGNATURE_APPEARANCE_HEIGHT = 62f;
+    private static final DateTimeFormatter SIGNATURE_TIME_FORMAT = DateTimeFormatter
+            .ofPattern("dd/MM/yyyy HH:mm 'GMT+7'").withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
     private static final String LANDLORD_SIGNATURE_FIELD = "HomeSpaceLandlordSignature";
     private static final String TENANT_SIGNATURE_FIELD = "HomeSpaceTenantSignature";
     private static final Color BRAND_COLOR = new Color(31, 78, 121);
@@ -98,10 +112,10 @@ public class PdfSignatureEngine {
         try (PDDocument doc = Loader.loadPDF(pdfBytes); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PDPage page = new PDPage(PDRectangle.A4);
             doc.addPage(page);
+            float partyBX = SIGNATURE_PAGE_MARGIN_X + SIGNATURE_BOX_WIDTH + SIGNATURE_BOX_GAP;
             try (PDPageContentStream stream = new PDPageContentStream(doc, page)) {
                 drawSignaturePageHeader(stream);
                 drawSignatureBox(stream, SIGNATURE_PAGE_MARGIN_X, "PARTY A - LANDLORD");
-                float partyBX = SIGNATURE_PAGE_MARGIN_X + SIGNATURE_BOX_WIDTH + SIGNATURE_BOX_GAP;
                 drawSignatureBox(stream, partyBX, "PARTY B - TENANT");
                 drawSignaturePageFooter(stream);
             }
@@ -110,8 +124,8 @@ public class PdfSignatureEngine {
                 acroForm = new PDAcroForm(doc);
                 doc.getDocumentCatalog().setAcroForm(acroForm);
             }
-            addEmptySignatureField(acroForm, page, LANDLORD_SIGNATURE_FIELD);
-            addEmptySignatureField(acroForm, page, TENANT_SIGNATURE_FIELD);
+            addEmptySignatureField(acroForm, page, LANDLORD_SIGNATURE_FIELD, SIGNATURE_PAGE_MARGIN_X);
+            addEmptySignatureField(acroForm, page, TENANT_SIGNATURE_FIELD, partyBX);
             acroForm.setSignaturesExist(true);
             acroForm.setAppendOnly(true);
             doc.save(out);
@@ -119,7 +133,7 @@ public class PdfSignatureEngine {
         }
     }
 
-    private void addEmptySignatureField(PDAcroForm acroForm, PDPage page, String name) throws IOException {
+    private void addEmptySignatureField(PDAcroForm acroForm, PDPage page, String name, float x) throws IOException {
         if (acroForm.getField(name) != null) {
             throw new IOException("Signature field already exists: " + name);
         }
@@ -128,8 +142,85 @@ public class PdfSignatureEngine {
         PDAnnotationWidget widget = field.getWidgets().get(0);
         widget.setPage(page);
         widget.setPrinted(true);
+        widget.setRectangle(signatureAppearanceRectangle(x));
         page.getAnnotations().add(widget);
         acroForm.getFields().add(field);
+    }
+
+    private PDRectangle signatureAppearanceRectangle(float x) {
+        return new PDRectangle(x + SIGNATURE_MARKER_INSET_X, SIGNATURE_APPEARANCE_BOTTOM,
+                SIGNATURE_BOX_WIDTH - 2 * SIGNATURE_MARKER_INSET_X, SIGNATURE_APPEARANCE_HEIGHT);
+    }
+
+    private InputStream createSignatureAppearance(PDDocument source, PDSignatureField field,
+                                                  String signerName, java.time.Instant signDate) throws IOException {
+        PDAnnotationWidget widget = field.getWidgets().get(0);
+        PDRectangle rect = widget.getRectangle();
+        if (rect == null || rect.getWidth() == 0 || rect.getHeight() == 0) {
+            float x = LANDLORD_SIGNATURE_FIELD.equals(field.getFullyQualifiedName())
+                    ? SIGNATURE_PAGE_MARGIN_X : SIGNATURE_PAGE_MARGIN_X + SIGNATURE_BOX_WIDTH + SIGNATURE_BOX_GAP;
+            rect = signatureAppearanceRectangle(x);
+            widget.setRectangle(rect);
+        }
+        try (PDDocument template = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            template.addPage(new PDPage(source.getPage(source.getNumberOfPages() - 1).getMediaBox()));
+            PDAcroForm form = new PDAcroForm(template);
+            template.getDocumentCatalog().setAcroForm(form);
+            form.setSignaturesExist(true);
+            form.setAppendOnly(true);
+            form.getCOSObject().setDirect(true);
+            PDSignatureField visualField = new PDSignatureField(form);
+            form.getFields().add(visualField);
+            PDAnnotationWidget visualWidget = visualField.getWidgets().get(0);
+            visualWidget.setRectangle(rect);
+
+            PDFormXObject appearanceForm = new PDFormXObject(new PDStream(template));
+            appearanceForm.setResources(new PDResources());
+            appearanceForm.setFormType(1);
+            appearanceForm.setBBox(new PDRectangle(rect.getWidth(), rect.getHeight()));
+            PDAppearanceDictionary appearances = new PDAppearanceDictionary();
+            appearances.getCOSObject().setDirect(true);
+            PDAppearanceStream appearance = new PDAppearanceStream(appearanceForm.getCOSObject());
+            appearances.setNormalAppearance(appearance);
+            visualWidget.setAppearance(appearances);
+
+            try (InputStream fontFile = PdfSignatureEngine.class.getResourceAsStream("/pdf-signature/Inter.ttf")) {
+                if (fontFile == null) throw new IOException("PDF signature font missing");
+                PDType0Font font = PDType0Font.load(template, fontFile);
+                String name = signerDisplayName(signerName);
+                float fontSize = Math.min(10f, 1000f * (rect.getWidth() - 2f) / font.getStringWidth(name));
+                try (PDPageContentStream stream = new PDPageContentStream(template, appearance)) {
+                    stream.setNonStrokingColor(TEXT_COLOR);
+                    stream.beginText();
+                    stream.setFont(font, fontSize);
+                    stream.newLineAtOffset(0, 30f);
+                    stream.showText(name);
+                    stream.endText();
+                    stream.beginText();
+                    stream.setFont(font, 8f);
+                    stream.newLineAtOffset(0, 10f);
+                    stream.showText(SIGNATURE_TIME_FORMAT.format(signDate));
+                    stream.endText();
+                }
+            }
+            template.save(out);
+            return new ByteArrayInputStream(out.toByteArray());
+        }
+    }
+
+    private String signerDisplayName(String subject) {
+        if (subject == null || subject.isBlank()) return "VNPT SmartCA signer";
+        if (!subject.contains("=")) return subject.replaceAll("\\p{Cntrl}", " ").trim();
+        try {
+            for (var rdn : new LdapName(subject).getRdns()) {
+                if ("CN".equalsIgnoreCase(rdn.getType())) {
+                    return rdn.getValue().toString().replaceAll("\\p{Cntrl}", " ").trim();
+                }
+            }
+        } catch (InvalidNameException ignored) {
+            // Malformed certificate subject must not expose other identity attributes on the PDF page.
+        }
+        return "VNPT SmartCA signer";
     }
 
     private void drawSignaturePageHeader(PDPageContentStream stream) throws IOException {
@@ -319,11 +410,15 @@ public class PdfSignatureEngine {
                 throw new IOException("Missing pre-created signature field: " + fieldName);
             }
             // Older unsigned/partially signed PDFs have no named fields. PDFBox adds a field for those.
-            SignatureOptions options = new SignatureOptions();
-            options.setPreferredSignatureSize(SIGNATURE_CONTAINER_SIZE);
-
-            doc.addSignature(signature, sigInterface, options);
-            doc.saveIncremental(baos);
+            try (SignatureOptions options = new SignatureOptions()) {
+                options.setPreferredSignatureSize(SIGNATURE_CONTAINER_SIZE);
+                if (acroForm != null && acroForm.getField(fieldName) instanceof PDSignatureField field) {
+                    options.setVisualSignature(createSignatureAppearance(doc, field, params.signerName(), signDate));
+                    options.setPage(doc.getNumberOfPages() - 1);
+                }
+                doc.addSignature(signature, sigInterface, options);
+                doc.saveIncremental(baos);
+            }
         }
 
         byte[] preparedPdf = baos.toByteArray();
