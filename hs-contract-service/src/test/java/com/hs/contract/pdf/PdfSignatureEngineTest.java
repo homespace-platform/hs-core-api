@@ -1,7 +1,9 @@
 package com.hs.contract.pdf;
 
+import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.interactive.form.PDSignatureField;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
@@ -9,6 +11,7 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigInteger;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
@@ -33,14 +36,56 @@ class PdfSignatureEngineTest {
         byte[] landlord = sign(engine, source, "LANDLORD");
         assertEquals(1, engine.verifySignatures(landlord).size());
         assertTrue(engine.verifySignatures(landlord).getFirst().valid());
+        assertArrayEquals(signaturePageContent(source), signaturePageContent(landlord));
+        assertSignatureFields(landlord, true, false);
 
         byte[] finalPdf = sign(engine, landlord, "TENANT");
         assertEquals(2, engine.verifySignatures(finalPdf).size());
         assertTrue(engine.verifySignatures(finalPdf).stream().allMatch(PdfSignatureEngine.VerificationResult::valid));
+        assertArrayEquals(signaturePageContent(source), signaturePageContent(finalPdf));
+        assertSignatureFields(finalPdf, true, true);
+        assertThrows(IOException.class, () -> engine.prepareForSigning(finalPdf,
+                new PdfSignatureEngine.SigningParams("Lease", "Viet Nam", null, "LANDLORD", "LANDLORD")));
 
         byte[] tampered = finalPdf.clone();
         tampered[100] ^= 1;
         assertFalse(engine.verifySignatures(tampered).stream().allMatch(PdfSignatureEngine.VerificationResult::valid));
+    }
+
+    @Test
+    void signsLegacyPdfWithoutPrecreatedFields() throws Exception {
+        PdfSignatureEngine engine = new PdfSignatureEngine();
+        byte[] legacy;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.addPage(new PDPage());
+            doc.save(out);
+            legacy = out.toByteArray();
+        }
+        byte[] landlord = sign(engine, legacy, "LANDLORD");
+        byte[] tenant = sign(engine, landlord, "TENANT");
+        assertEquals(2, engine.verifySignatures(tenant).size());
+        assertTrue(engine.verifySignatures(tenant).stream().allMatch(PdfSignatureEngine.VerificationResult::valid));
+    }
+
+    private byte[] signaturePageContent(byte[] pdf) throws IOException {
+        try (PDDocument doc = Loader.loadPDF(pdf);
+             var contents = doc.getPage(doc.getNumberOfPages() - 1).getContents()) {
+            return contents.readAllBytes();
+        }
+    }
+
+    private void assertSignatureFields(byte[] pdf, boolean landlordSigned, boolean tenantSigned) throws IOException {
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            var acroForm = doc.getDocumentCatalog().getAcroForm(null);
+            assertNotNull(acroForm);
+            assertEquals(2, acroForm.getFields().size());
+            var landlord = (PDSignatureField) acroForm.getField("HomeSpaceLandlordSignature");
+            var tenant = (PDSignatureField) acroForm.getField("HomeSpaceTenantSignature");
+            assertNotNull(landlord);
+            assertNotNull(tenant);
+            assertEquals(landlordSigned, landlord.getSignature() != null);
+            assertEquals(tenantSigned, tenant.getSignature() != null);
+        }
     }
 
     private byte[] sign(PdfSignatureEngine engine, byte[] pdf, String role) throws Exception {

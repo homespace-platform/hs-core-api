@@ -16,6 +16,9 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureInterface;
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureOptions;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget;
+import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
+import org.apache.pdfbox.pdmodel.interactive.form.PDSignatureField;
 import org.bouncycastle.cert.jcajce.JcaCertStore;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
@@ -33,8 +36,6 @@ import java.nio.charset.StandardCharsets;
 import java.awt.Color;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
@@ -52,8 +53,8 @@ import java.util.*;
  * một giao dịch sau khi VNPT đã trả về signature_value. Mọi thay đổi dù nhỏ sẽ làm
  * byte array thay đổi và hash sẽ không khớp.</p>
  *
- * <p>Hỗ trợ ký incremental (chỉ append), không load lại toàn bộ PDF → an toàn khi
- * ký nhiều lần (chữ ký chủ nhà không bị hỏng khi người thuê ký).</p>
+ * <p>Lưu từng lượt ký theo dạng incremental update để giữ nguyên byte của các
+ * phiên bản đã ký khi người tiếp theo ký.</p>
  */
 @Slf4j
 @Component
@@ -65,18 +66,15 @@ public class PdfSignatureEngine {
      */
     private static final int SIGNATURE_CONTAINER_SIZE = 65536;
 
-    // Shared page geometry. Keep these coordinates aligned with the marker text
-    // written into each party's box in prepareForSigning(). PDF points: 72 per inch.
+    // Shared page geometry. PDF points: 72 per inch.
     private static final float SIGNATURE_PAGE_MARGIN_X = 55f;
     private static final float SIGNATURE_BOX_WIDTH = 228f;
     private static final float SIGNATURE_BOX_BOTTOM = 545f;
     private static final float SIGNATURE_BOX_HEIGHT = 135f;
     private static final float SIGNATURE_BOX_GAP = 24f;
     private static final float SIGNATURE_MARKER_INSET_X = 12f;
-    private static final float SIGNATURE_MARKER_Y = 610f;
-    private static final float SIGNATURE_DATE_Y = 595f;
-    private static final DateTimeFormatter SIGNATURE_DATE_FORMAT =
-            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm 'UTC'").withZone(ZoneOffset.UTC);
+    private static final String LANDLORD_SIGNATURE_FIELD = "HomeSpaceLandlordSignature";
+    private static final String TENANT_SIGNATURE_FIELD = "HomeSpaceTenantSignature";
     private static final Color BRAND_COLOR = new Color(31, 78, 121);
     private static final Color TEXT_COLOR = new Color(45, 55, 65);
     private static final Color MUTED_COLOR = new Color(105, 115, 125);
@@ -107,9 +105,31 @@ public class PdfSignatureEngine {
                 drawSignatureBox(stream, partyBX, "PARTY B - TENANT");
                 drawSignaturePageFooter(stream);
             }
+            PDAcroForm acroForm = doc.getDocumentCatalog().getAcroForm(null);
+            if (acroForm == null) {
+                acroForm = new PDAcroForm(doc);
+                doc.getDocumentCatalog().setAcroForm(acroForm);
+            }
+            addEmptySignatureField(acroForm, page, LANDLORD_SIGNATURE_FIELD);
+            addEmptySignatureField(acroForm, page, TENANT_SIGNATURE_FIELD);
+            acroForm.setSignaturesExist(true);
+            acroForm.setAppendOnly(true);
             doc.save(out);
             return out.toByteArray();
         }
+    }
+
+    private void addEmptySignatureField(PDAcroForm acroForm, PDPage page, String name) throws IOException {
+        if (acroForm.getField(name) != null) {
+            throw new IOException("Signature field already exists: " + name);
+        }
+        PDSignatureField field = new PDSignatureField(acroForm);
+        field.setPartialName(name);
+        PDAnnotationWidget widget = field.getWidgets().get(0);
+        widget.setPage(page);
+        widget.setPrinted(true);
+        page.getAnnotations().add(widget);
+        acroForm.getFields().add(field);
     }
 
     private void drawSignaturePageHeader(PDPageContentStream stream) throws IOException {
@@ -282,24 +302,23 @@ public class PdfSignatureEngine {
 
         try (PDDocument doc = Loader.loadPDF(pdfBytes)) {
             if (doc.getNumberOfPages() == 0) throw new IOException("PDF has no pages");
-            PDPage last = doc.getPage(doc.getNumberOfPages() - 1);
-            boolean landlord = "LANDLORD".equals(params.signerRole());
-            float boxX = landlord
-                    ? SIGNATURE_PAGE_MARGIN_X
-                    : SIGNATURE_PAGE_MARGIN_X + SIGNATURE_BOX_WIDTH + SIGNATURE_BOX_GAP;
-            String signedAt = SIGNATURE_DATE_FORMAT.format(signDate);
-            try (PDPageContentStream stream = new PDPageContentStream(doc, last,
-                    PDPageContentStream.AppendMode.APPEND, true, true)) {
-                stream.setNonStrokingColor(TEXT_COLOR);
-                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD), 8.5f);
-                stream.beginText();
-                stream.newLineAtOffset(boxX + SIGNATURE_MARKER_INSET_X, SIGNATURE_MARKER_Y);
-                stream.showText("SIGNED WITH VNPT SMARTCA");
-                stream.newLineAtOffset(0, SIGNATURE_DATE_Y - SIGNATURE_MARKER_Y);
-                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 8f);
-                stream.showText(signedAt);
-                stream.endText();
+            String fieldName = switch (params.signerRole()) {
+                case "LANDLORD" -> LANDLORD_SIGNATURE_FIELD;
+                case "TENANT" -> TENANT_SIGNATURE_FIELD;
+                default -> throw new IOException("Unsupported signer role: " + params.signerRole());
+            };
+            PDAcroForm acroForm = doc.getDocumentCatalog().getAcroForm(null);
+            if (acroForm != null && acroForm.getField(fieldName) instanceof PDSignatureField field) {
+                if (field.getSignature() != null) {
+                    throw new IOException("Signature field already signed: " + fieldName);
+                }
+                // Filling a field created before the first signature leaves the page content intact.
+                field.setValue(signature);
+            } else if (acroForm != null && (acroForm.getField(LANDLORD_SIGNATURE_FIELD) != null
+                    || acroForm.getField(TENANT_SIGNATURE_FIELD) != null)) {
+                throw new IOException("Missing pre-created signature field: " + fieldName);
             }
+            // Older unsigned/partially signed PDFs have no named fields. PDFBox adds a field for those.
             SignatureOptions options = new SignatureOptions();
             options.setPreferredSignatureSize(SIGNATURE_CONTAINER_SIZE);
 
