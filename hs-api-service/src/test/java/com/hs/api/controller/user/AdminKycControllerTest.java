@@ -52,7 +52,7 @@ class AdminKycControllerTest {
             assertThrows(AccessDeniedException.class, () -> controller.set("alice", req));
             verifyNoInteractions(service);
             login("ADMIN", "KYC_MANAGE");
-            var out = new AdminKycStatusResponse(true, "ADMIN", "Quản trị viên", Instant.parse("2026-11-27T00:00:00Z"));
+            var out = new AdminKycStatusResponse(true, "ADMIN", "Quản trị viên", Instant.parse("2026-11-27T00:00:00Z"), null);
             when(service.set(eq("alice"), any())).thenReturn(out);
             when(service.status("alice")).thenReturn(out);
             var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalException()).build();
@@ -64,7 +64,7 @@ class AdminKycControllerTest {
             login("ADMIN", "KYC_VIEW", "KYC_MANAGE");
             var get = mvc.perform(get("/admin/users/alice/kyc")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             for (String body : List.of(put, get))
-                for (String pii : List.of("cccd", "fullName", "001234567890", "NGUYEN", "birthDate", "permanentAddress", "gender", "issuePlace", "faceMatch"))
+                for (String pii : List.of("fullName", "001234567890", "NGUYEN", "birthDate", "permanentAddress", "gender", "issuePlace", "faceMatch"))
                     assertFalse(body.contains(pii), pii);
             // extra score/flag fields in the body are ignored: the service only receives identity fields
             var captured = ArgumentCaptor.forClass(AdminKycRequest.class);

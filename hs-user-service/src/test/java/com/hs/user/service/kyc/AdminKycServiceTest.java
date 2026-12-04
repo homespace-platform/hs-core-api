@@ -192,11 +192,14 @@ class AdminKycServiceTest {
         assertDoesNotThrow(() -> new KycGateService(userRepo2, gateRepo).requireVerifiedIdentity("alice"));
     }
 
-    @Test void statusExposesOnlyStateProviderAndTimeNeverPersonalData() {
+    @Test void statusExposesStateAndCitizenIdOnlyWhenVerified() {
         login("ADMIN", "KYC_VIEW");
         var at = Instant.parse("2026-11-27T00:00:00Z");
         when(kyc.getCurrentStatus("alice")).thenReturn(new KycStatusResponse(KycStatus.VERIFIED, at, KycProvider.ADMIN, "Quản trị viên", "s", null, null));
-        assertEquals(new AdminKycStatusResponse(true, "ADMIN", "Quản trị viên", at), service.status("alice"));
+        var alice = mock(com.hs.user.model.User.class);
+        when(alice.getCccd()).thenReturn("001234567890");
+        when(users.findById("alice")).thenReturn(Optional.of(alice));
+        assertEquals(new AdminKycStatusResponse(true, "ADMIN", "Quản trị viên", at, "001234567890"), service.status("alice"));
         when(kyc.getCurrentStatus("bob")).thenReturn(new KycStatusResponse(KycStatus.NOT_VERIFIED, null, KycProvider.VNPT, "VNPT", null, null, null));
         assertFalse(service.status("bob").verified());
         verifyNoInteractions(details);

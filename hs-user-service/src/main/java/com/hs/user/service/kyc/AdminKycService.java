@@ -47,7 +47,10 @@ public class AdminKycService {
     @Transactional(readOnly = true)
     public AdminKycStatusResponse status(String userId) {
         CurrentUser.requireAdminWith(Permissions.KYC_VIEW);
-        return view(kyc.getCurrentStatus(userId));
+        var current = kyc.getCurrentStatus(userId);
+        String cccd = current.status() == KycStatus.VERIFIED
+                ? users.findById(userId).map(com.hs.user.model.User::getCccd).orElse(null) : null;
+        return view(current, cccd);
     }
 
     /** Writes the same verified state a successful VNPT run leaves, with provider ADMIN; overwrites any previous values. */
@@ -74,12 +77,12 @@ public class AdminKycService {
         verifications.save(v);
         notifications.enqueueKyc(v, AccountNotificationWriter.KycEvent.KYC_VERIFIED);
         log.info("Admin KYC set adminId={} userId={} at={}", adminId, userId, v.getVerifiedAt());
-        return new AdminKycStatusResponse(true, v.getProvider().name(), v.getProvider().label(), v.getVerifiedAt());
+        return new AdminKycStatusResponse(true, v.getProvider().name(), v.getProvider().label(), v.getVerifiedAt(), value.cccd());
     }
 
-    private static AdminKycStatusResponse view(KycStatusResponse s) {
+    private static AdminKycStatusResponse view(KycStatusResponse s, String cccd) {
         boolean ok = s.status() == KycStatus.VERIFIED;
-        return new AdminKycStatusResponse(ok, ok ? s.provider().name() : null, ok ? s.provider().label() : null, ok ? s.verifiedAt() : null);
+        return new AdminKycStatusResponse(ok, ok ? s.provider().name() : null, ok ? s.provider().label() : null, ok ? s.verifiedAt() : null, cccd);
     }
 
     private static KycVerifiedDetailsResponse validate(AdminKycRequest r) {
