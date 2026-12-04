@@ -31,6 +31,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 @ExtendWith(MockitoExtension.class)
 class SmartCaPollingOutcomeTest {
@@ -40,6 +41,8 @@ class SmartCaPollingOutcomeTest {
     @Mock SmartCaProperties properties;
     @Mock PlatformTransactionManager transactionManager;
     @Mock com.hs.contract.notification.AgreementSigningNotificationWriter signingNotices;
+    @Mock com.hs.storage.service.StorageService storageService;
+    @Mock com.hs.contract.pdf.PdfSignatureEngine pdfEngine;
     @InjectMocks SmartCaSignatureServiceImpl service;
     SignatureRequest request;
 
@@ -71,6 +74,24 @@ class SmartCaPollingOutcomeTest {
         assertNull(contract.getSignedAt()); verify(requestRepository).save(request);
         if ("FAILED".equals(outcome)) verify(signingNotices).needsReview(request, contract);
         else verifyNoInteractions(signingNotices);
+    }
+
+    @Test void unverifiableSignatureFailsAtOnceAndReopensSigning() {
+        transactions();
+        request.setStatus(SignatureRequestStatus.EMBEDDING); request.setProviderSignatureValue("bad-signature");
+        request.setPreparedDocumentStorageId("prepared");
+        request.setPreparedPlaceholderOffset(0L); request.setPreparedPlaceholderLength(1);
+        var contract = Contract.builder().id("contract").status(ContractStatus.LANDLORD_SIGNATURE_PENDING).build();
+        when(requestRepository.claimForEmbedding(eq("request"), any())).thenReturn(1);
+        when(requestRepository.findById("request")).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate("request")).thenReturn(Optional.of(request));
+        when(contractRepository.findById("contract")).thenReturn(Optional.of(contract));
+        when(storageService.downloadDirect("prepared")).thenReturn(new byte[] {1});
+        when(pdfEngine.verifySignatures(any())).thenReturn(List.of());
+        service.embedProviderSignature("request");
+        assertEquals(SignatureRequestStatus.FAILED, request.getStatus());
+        assertNull(request.getProviderSignatureValue());
+        assertEquals(ContractStatus.DRAFT, contract.getStatus());
     }
 
     @Test void successfulProviderSignatureStillMovesToEmbedding() {

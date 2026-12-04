@@ -330,7 +330,8 @@ public class SmartCaSignatureServiceImpl implements SmartCaSignatureService {
             if (!allValid) {
                 log.error("embedProviderSignature: expected {} valid signatures, got {} for request {}",
                         expected, verifications.size(), requestId);
-                markEmbeddingFailed(requestId, "SIGNATURE_VERIFY_FAILED", "PDF không vượt qua xác minh chữ ký số");
+                markEmbeddingFailed(requestId, "SIGNATURE_VERIFY_FAILED", "PDF không vượt qua xác minh chữ ký số. "
+                        + "Hãy kích hoạt chứng thư số trên thiết bị đang dùng rồi ký lại.");
                 return;
             } else {
                 log.info("embedProviderSignature: all signatures verified OK for request {}", requestId);
@@ -900,13 +901,19 @@ public class SmartCaSignatureServiceImpl implements SmartCaSignatureService {
             requestRepository.findByIdForUpdate(requestId).ifPresent(req -> {
             // Only the worker's current EMBEDDING claim may transition; a late failure must not undo another outcome.
             if (req.getStatus() != SignatureRequestStatus.EMBEDDING) return;
-            if (req.getProcessingAttempts() >= MAX_EMBEDDING_ATTEMPTS) {
+            // A signature that does not verify is worthless: no retry, nothing to reconcile, the signer may sign again.
+            boolean invalidSignature = "SIGNATURE_VERIFY_FAILED".equals(code);
+            if (invalidSignature || req.getProcessingAttempts() >= MAX_EMBEDDING_ATTEMPTS) {
                 req.setStatus(SignatureRequestStatus.FAILED);
                 req.setFailedAt(Instant.now());
                 req.setFailureCode(code);
                 req.setFailureMessage(message);
                 notifyNeedsReview(req);
-                // VNPT has already signed. Keep contract pending for manual reconciliation;
+                if (invalidSignature) {
+                    req.setProviderSignatureValue(null); // this value is what blocks re-signing and draft edits
+                    revertContractStatus(req);
+                }
+                // Otherwise VNPT has really signed: keep the contract pending for manual reconciliation;
                 // never return to DRAFT and create a second provider transaction.
             } else {
                 // Trả lại PROVIDER_SIGNED để thử lại sau
