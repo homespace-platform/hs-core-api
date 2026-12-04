@@ -22,7 +22,7 @@ public class AdminKycQueueService {
             case when status='VERIFIED' then verified_at end desc nulls first,created_at desc nulls first,id desc) rn
           from kyc_verifications k where active=true),
         current_kyc as (
-          select u.id user_id,r.name role_name,k.created_at,k.expires_at,k.retry_notice_sent_at,k.status stored_status,
+          select u.id user_id,u.username,u.first_name,u.last_name,u.avatar_url,r.name role_name,k.created_at,k.expires_at,k.retry_notice_sent_at,k.status stored_status,
             coalesce(k.provider,'VNPT') provider,
             case when k.status in ('PENDING','REVIEW_REQUIRED') and
               (k.provider<>'VNPT' or k.expires_at<=:real) then 'EXPIRED'
@@ -51,7 +51,7 @@ public class AdminKycQueueService {
         }
         private static String value(Map<String,String[]> p,String key,String fallback){return p.containsKey(key)?p.get(key)[0]:fallback;}
     }
-    public record Item(String userId,String status,String provider,Instant createdAt,Instant expiresAt,String rejectionCategory) {}
+    public record Item(String userId,String status,String provider,Instant createdAt,Instant expiresAt,String rejectionCategory,String username,String firstName,String lastName,String avatarUrl) {}
     public record Page(List<Item> items,long total,int page,int size) {}
     private final NamedParameterJdbcTemplate jdbc;
     public AdminKycQueueService(JdbcTemplate shared){var template=new JdbcTemplate(Objects.requireNonNull(shared.getDataSource()));template.setQueryTimeout(2);jdbc=new NamedParameterJdbcTemplate(template);}
@@ -64,7 +64,7 @@ public class AdminKycQueueService {
     private static Map<String,Object> params(Query q){var p=new HashMap<String,Object>();p.put("real",Instant.now().atOffset(ZoneOffset.UTC));if(q.status()!=null)p.put("status",q.status().name());if(q.provider()!=null)p.put("provider",q.provider().name());p.put("limit",q.size());p.put("offset",q.page()*q.size());return p;}
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Page list(Query q){authorize();var p=params(q);String where=filter(q);long total=jdbc.queryForObject(CURRENT+"select count(*)"+where,p,Long.class);
-        var items=jdbc.query(CURRENT+"select user_id,status,provider,created_at,expires_at,rejection_category"+where+" order by created_at desc nulls last,user_id limit :limit offset :offset",p,(rs,n)->new Item(rs.getString(1),rs.getString(2),rs.getString(3),instant(rs.getTimestamp(4)),instant(rs.getTimestamp(5)),rs.getString(6)));
+        var items=jdbc.query(CURRENT+"select user_id,status,provider,created_at,expires_at,rejection_category,username,first_name,last_name,avatar_url"+where+" order by created_at desc nulls last,user_id limit :limit offset :offset",p,(rs,n)->new Item(rs.getString(1),rs.getString(2),rs.getString(3),instant(rs.getTimestamp(4)),instant(rs.getTimestamp(5)),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getString(10)));
         return new Page(items,total,q.page(),q.size());}
     @Transactional(readOnly=true)
     public List<Map<String,Object>> counts(Query q){authorize();return jdbc.queryForList(CURRENT+"select status,provider,rejection_category as \"rejectionCategory\",count(*) count"+filter(q)+" group by 1,2,3 order by 1,2,3",params(q));}
