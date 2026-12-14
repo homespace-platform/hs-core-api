@@ -43,6 +43,7 @@ class PaymentProofUploadSessionServiceTest {
 
     @Mock
     private PaymentRequestRepository paymentRequestRepository;
+    @Mock private com.hs.payment.repository.DisputeCaseRepository disputeCases;
 
     @Mock
     private PaymentEvidenceRepository paymentEvidenceRepository;
@@ -74,6 +75,17 @@ class PaymentProofUploadSessionServiceTest {
                 .payeeId("landlord-1")
                 .status(PaymentStatus.AWAITING_TRANSFER)
                 .build();
+    }
+
+    @Test void disputeBlocksNewSessionAndPreviousQrBeforeUpload() {
+        when(paymentRequestRepository.findById("pay-123")).thenReturn(Optional.of(paymentRequest));
+        when(disputeCases.existsBlockingPayment(null, "pay-123")).thenReturn(true);
+        var session = PaymentProofUploadSession.builder().status(UploadSessionStatus.CREATED).paymentRequestId("pay-123")
+                .tenantUserId("tenant-1").expiresAt(Instant.now().plusSeconds(90)).build();
+        when(uploadSessionRepository.findByTokenHash(anyString())).thenReturn(Optional.of(session));
+        assertEquals(7037, assertThrows(AppException.class, () -> sessionService.createSession("pay-123","tenant-1","https://test.local")).getCode());
+        assertEquals(7037, assertThrows(AppException.class, () -> sessionService.handleMobileUpload("token",new byte[]{1},"a.png","image/png",1)).getCode());
+        verifyNoInteractions(storageService, paymentEvidenceRepository, notifications);
     }
 
     @Test

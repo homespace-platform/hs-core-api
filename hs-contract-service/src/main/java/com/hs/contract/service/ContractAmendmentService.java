@@ -368,6 +368,13 @@ public class ContractAmendmentService {
                 cancelAgreement(a);
                 notices.both(c, com.hs.contract.notification.AmendmentNotificationWriter.Event.AMENDMENT_EXPIRED);
             }
+            if ("SCHEDULED".equals(a.getStatus()) && c.getStatus()==ContractStatus.TERMINATED) {
+                a.setStatus("EXPIRED");
+                a.setDecidedAt(time.now());
+                amendments.save(a);
+                notices.both(c, com.hs.contract.notification.AmendmentNotificationWriter.Event.AMENDMENT_EXPIRED);
+                continue;
+            }
             if ("SCHEDULED".equals(a.getStatus()) && !time.today().isBefore(a.getEffectiveOn())) {
                 createDepositDelta(c,a);
                 appliedNow=true;

@@ -69,6 +69,37 @@ class PaymentReceiptServiceTest {
   }
 
   @ParameterizedTest
+  @EnumSource(PaymentDirection.class)
+  void cashSnapshotAndRenderedReceiptNeverIncludeBankDetails(PaymentDirection direction) {
+    boolean refund = direction == PaymentDirection.LANDLORD_TO_TENANT;
+    if (refund) {
+      source.setType(PaymentType.DEPOSIT_REFUND);
+      source.setDirection(direction);
+      source.setPayerId("owner");
+      source.setPayeeId("tenant");
+    }
+    source.recordHandover(PaymentMethod.CASH, source.getConfirmedAt().minusSeconds(180), null, null);
+    source.setBankTransactionReference("HIDDEN_REFERENCE");
+    source.setPayeeBankAccountSnapshot("{\"accountNumber\":\"987654321\"}");
+    service.capture(source);
+    var s = service.snapshot(saved.getFirst());
+    assertEquals(PaymentMethod.CASH, s.paymentMethod());
+    assertEquals(source.getHandedAt(), s.handedAt());
+    assertNull(s.transferReference());
+    assertNull(s.bankTransactionReference());
+    assertNull(s.payee().bank());
+    String html = new PaymentReceiptPdfRenderer("http://localhost:1", false).html(s, "hash");
+    assertTrue(html.contains("Tiền mặt"));
+    assertTrue(html.contains(refund ? "PHIẾU XÁC NHẬN HOÀN TIỀN" : "PHIẾU XÁC NHẬN THANH TOÁN"));
+    assertTrue(html.contains("BÊN GIAO TIỀN"));
+    assertEquals(refund ? "owner" : "tenant", s.payer().userId());
+    assertFalse(html.contains("HSPAYMENT"));
+    assertFalse(html.contains("987654321"));
+    assertFalse(html.contains("chuyển khoản"));
+    assertFalse(html.contains("Bên trả báo thanh toán lúc"));
+  }
+
+  @ParameterizedTest
   @EnumSource(
       value = PaymentStatus.class,
       names = {"CONFIRMED"},

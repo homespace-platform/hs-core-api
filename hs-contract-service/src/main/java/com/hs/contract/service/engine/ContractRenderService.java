@@ -24,6 +24,8 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class ContractRenderService {
+    static final String RENT_PAYMENT_METHODS =
+            "Chuyển khoản trực tiếp vào tài khoản của Bên A hoặc giao tiền mặt cho Bên A theo thỏa thuận hai bên";
     private static final String NO_DEPOSIT = "Không đặt cọc theo điều khoản này.";
     private static final String NO_DEPOSIT_PAYMENT = "Không phát sinh thanh toán tiền cọc";
 
@@ -241,7 +243,7 @@ public class ContractRenderService {
                 "amountWords", "Mười lăm triệu đồng chẵn",
                 "paymentCycle", "Hàng tháng",
                 "paymentDueDay", MonthlyBillingSchedule.paymentDueDescription(),
-                "paymentMethod", "Chuyển khoản trực tiếp vào tài khoản ngân hàng của Bên A chỉ định trong Hợp đồng này",
+                "paymentMethod", RENT_PAYMENT_METHODS,
                 "depositAmountValue", "15000000",
                 "depositAmountNumber", "15.000.000 VNĐ",
                 "depositAmountWords", "Mười lăm triệu đồng chẵn",
@@ -368,7 +370,7 @@ public class ContractRenderService {
         rent.put("amountWords", getStr(src, "amountWords", ""));
         rent.put("paymentCycle", getStr(src, "paymentCycle", "Hàng tháng"));
         rent.put("paymentDueDay", getStr(src, "paymentDueDay", MonthlyBillingSchedule.paymentDueDescription()));
-        rent.put("paymentMethod", getStr(src, "paymentMethod", "Chuyển khoản trực tiếp vào tài khoản ngân hàng của Bên A"));
+        rent.put("paymentMethod", getStr(src, "paymentMethod", RENT_PAYMENT_METHODS));
         model.put("rent", rent);
 
         Map<String, Object> deposit = new LinkedHashMap<>();
@@ -389,7 +391,7 @@ public class ContractRenderService {
     private void putInitialPaymentFields(Map<String, Object> model, Map<String, Object> initialPayment, Map<String, Object> financial) {
         Map<String, Object> src = initialPayment != null ? initialPayment : Map.of();
         Map<String, Object> initial = new LinkedHashMap<>();
-        initial.put("status", getStr(src, "status", "Khoản chuyển đã được hai bên xác nhận"));
+        initial.put("status", getStr(src, "status", "Chưa có dữ liệu thanh toán"));
         initial.put("paidAt", getStr(src, "paidAt", ""));
         initial.put("payerReportedAt", getStr(src, "payerReportedAt", ""));
         initial.put("payeeConfirmedAt", getStr(src, "payeeConfirmedAt", ""));

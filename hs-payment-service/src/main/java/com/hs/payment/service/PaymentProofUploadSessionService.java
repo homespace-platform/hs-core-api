@@ -14,6 +14,7 @@ import com.hs.payment.model.PaymentEvidence;
 import com.hs.payment.model.PaymentEvent;
 import com.hs.payment.model.constant.PaymentEventType;
 import com.hs.payment.repository.PaymentEvidenceRepository;
+import com.hs.payment.repository.DisputeCaseRepository;
 import com.hs.payment.repository.PaymentEventRepository;
 import com.hs.payment.repository.PaymentProofUploadSessionRepository;
 import com.hs.payment.repository.PaymentRequestRepository;
@@ -62,6 +63,7 @@ public class PaymentProofUploadSessionService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final PaymentProofUploadSessionRepository uploadSessionRepository;
     private final PaymentRequestRepository paymentRequestRepository;
+    private final DisputeCaseRepository disputeCases;
     private final PaymentEvidenceRepository paymentEvidenceRepository;
     private final PaymentEventRepository paymentEventRepository;
     private final StorageService storageService;
@@ -90,6 +92,7 @@ public class PaymentProofUploadSessionService {
             throw new AppException(PaymentErrorCode.PAYMENT_REQUEST_FORBIDDEN);
         }
 
+        requireUnblocked(payment);
         if(onboardingGuard!=null)onboardingGuard.validate(payment);
 
         if (payment.getStatus() != PaymentStatus.AWAITING_TRANSFER && payment.getStatus() != PaymentStatus.REJECTED
@@ -282,12 +285,15 @@ public class PaymentProofUploadSessionService {
         PaymentRequest payment = paymentRequestRepository.findById(session.getPaymentRequestId())
                 .orElseThrow(() -> new AppException(PaymentErrorCode.PAYMENT_REQUEST_NOT_FOUND, "Không tìm thấy yêu cầu thanh toán."));
         entityManager.refresh(payment, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        requireUnblocked(payment);
 
         if (payment.getStatus() == PaymentStatus.CONFIRMED) {
             throw new AppException(PaymentErrorCode.PAYMENT_ALREADY_CONFIRMED, "Yêu cầu thanh toán đã được xác nhận.");
         }
 
         if (payment.getStatus() == PaymentStatus.TRANSFER_REPORTED) {
+            if (payment.getPaymentMethod() == com.hs.payment.model.constant.PaymentMethod.CASH)
+                throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS, "Khoản này đã được báo thanh toán tiền mặt.");
             // Idempotent: Payment đã được báo chuyển khoản
             session.setStatus(UploadSessionStatus.CONSUMED);
             return uploadSessionRepository.save(session);
@@ -333,8 +339,8 @@ public class PaymentProofUploadSessionService {
         }
 
         Instant realNow = Instant.now();
-        Instant now = PaymentTimePolicy.usesBillingTime(payment)
-                ? billingTime.now() : realNow;
+        Instant now = PaymentTimePolicy.reportTime(payment, PaymentTimePolicy.usesBillingTime(payment)
+                ? billingTime.now() : realNow);
         PaymentStatus oldStatus = payment.getStatus();
 
         // 1. Tạo PaymentEvidence
@@ -350,6 +356,7 @@ public class PaymentProofUploadSessionService {
         paymentEvidenceRepository.save(evidence);
 
         // 2. Chuyển PaymentRequest sang TRANSFER_REPORTED
+        payment.recordHandover(com.hs.payment.model.constant.PaymentMethod.BANK_TRANSFER, null, null, null);
         payment.setStatus(PaymentStatus.TRANSFER_REPORTED);
         payment.setPayerReportedAt(now);
         payment.setConfirmationDueAt(now.plus(Duration.ofHours(confirmationWindowHours)));
@@ -431,6 +438,11 @@ public class PaymentProofUploadSessionService {
                 session.getId(), paymentRequestId, session.getStorageId());
 
         return session.getStorageId();
+    }
+
+    private void requireUnblocked(PaymentRequest payment) {
+        if (disputeCases.existsBlockingPayment(payment.getRentalRequestId(), payment.getId()))
+            throw new AppException(PaymentErrorCode.PAYMENT_BLOCKED);
     }
 
     public String hashToken(String rawToken) {

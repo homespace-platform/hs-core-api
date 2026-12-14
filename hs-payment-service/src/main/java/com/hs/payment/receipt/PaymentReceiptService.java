@@ -69,8 +69,9 @@ public class PaymentReceiptService {
             ? PaymentReceiptSnapshot.Context.empty()
             : contextProvider.context(p);
     if (context == null) context = PaymentReceiptSnapshot.Context.empty();
-    var payerBank = bank(p.getPayerBankAccountSnapshot());
-    var payeeBank = bank(p.getPayeeBankAccountSnapshot());
+    boolean cash = p.getPaymentMethod() == PaymentMethod.CASH;
+    var payerBank = cash ? null : bank(p.getPayerBankAccountSnapshot());
+    var payeeBank = cash ? null : bank(p.getPayeeBankAccountSnapshot());
     var payer =
         new PaymentReceiptSnapshot.Party(
             p.getPayerId(),
@@ -112,7 +113,7 @@ public class PaymentReceiptService {
                     null));
     var snapshot =
         new PaymentReceiptSnapshot(
-            1,
+            2,
             r.getReceiptNumber(),
             p.getId(),
             p.getRentalRequestId(),
@@ -122,12 +123,14 @@ public class PaymentReceiptService {
             p.getCurrency(),
             p.getConfirmedAt(),
             p.getPayerReportedAt(),
-            p.getTransferReference(),
-            p.getBankTransactionReference(),
+            cash ? null : p.getTransferReference(),
+            cash ? null : p.getBankTransactionReference(),
             payer,
             payee,
             context,
-            detail);
+            detail,
+            p.getPaymentMethod(),
+            p.getHandedAt());
     try {
       r.setSnapshotJson(mapper.copy().findAndRegisterModules().writeValueAsString(snapshot));
     } catch (Exception e) {
@@ -333,6 +336,7 @@ public class PaymentReceiptService {
         s.context().periodLabel(),
         s.transferReference(),
         r.getPdfStatus(),
-        r.getSnapshotHash());
+        r.getSnapshotHash(),
+        s.paymentMethod());
   }
 }

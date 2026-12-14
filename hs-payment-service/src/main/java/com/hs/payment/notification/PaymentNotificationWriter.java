@@ -23,13 +23,13 @@ import com.hs.payment.receipt.PaymentReceiptRepository;
  * Enqueues v1 payment notifications for the stored payer/payee of a payment request. Callers decide which actual
  * transition produces an event; recipients are always validated against the persisted parties, never taken from input.
  * Each envelope has one recipient and data {paymentId} plus additive amount (VND), dueAt (request/due-soon/overdue only)
- * and, for the two receipt events, receiptId and receiptNumber. Never bank, reason, file or other-party identity.
+ * paymentMethod after handover and, for the two receipt events, receiptId and receiptNumber. Never bank, reason, file or other-party identity.
  */
 @Service
 public class PaymentNotificationWriter {
     public enum Event {
         PAYMENT_REQUEST_CREATED, PAYMENT_OBLIGATION_OVERDUE, PAYMENT_DUE_SOON, PAYMENT_TRANSFER_REPORTED, PAYMENT_RECEIPT_CONFIRMED, PAYMENT_RECEIPT_REJECTED,
-        PAYMENT_REFUND_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRMED
+        PAYMENT_CASH_RECEIPT_NEEDED, PAYMENT_REFUND_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRMED
     }
 
     private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
@@ -105,6 +105,11 @@ public class PaymentNotificationWriter {
         Instant now = Instant.now();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("paymentId", paymentId);
+        switch (type) {
+            case PAYMENT_TRANSFER_REPORTED, PAYMENT_RECEIPT_REJECTED, PAYMENT_RECEIPT_CONFIRMED,
+                 PAYMENT_REFUND_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRM_SOON, PAYMENT_RECEIPT_AUTO_CONFIRMED ->
+                    data.put("paymentMethod", payment.getPaymentMethod().name());
+        }
         // VND is whole-dong; rounding is explicit so the JSON number never carries a scale.
         if (payment.getTotalAmount() != null)
             data.put("amount", payment.getTotalAmount().setScale(0, java.math.RoundingMode.HALF_UP).longValue());

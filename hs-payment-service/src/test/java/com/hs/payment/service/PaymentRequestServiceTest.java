@@ -7,6 +7,9 @@ import com.hs.payment.advice.PaymentErrorCode;
 import com.hs.payment.dto.PaymentRequestResponse;
 import com.hs.payment.dto.RejectReceiptRequest;
 import com.hs.payment.dto.ReportTransferRequest;
+import com.hs.payment.dto.PaymentHandoverRequest;
+import com.hs.payment.model.constant.PaymentDirection;
+import com.hs.payment.model.constant.PaymentMethod;
 import com.hs.payment.model.BankAccount;
 import com.hs.payment.model.PaymentEvidence;
 import com.hs.payment.model.PaymentRequest;
@@ -144,6 +147,209 @@ class PaymentRequestServiceTest {
 
     private BankAccount landlordAccount;
     private BankAccount tenantAccount;
+
+    private final Instant handed = Instant.parse("2026-01-01T00:00:00Z");
+
+    private PaymentRequest handover(PaymentType type, PaymentDirection direction) {
+        var p = PaymentRequest.builder().id("pay").type(type).direction(direction)
+                .payerId("payer").payeeId("payee").contractId("lease")
+                .totalAmount(BigDecimal.TEN).status(PaymentStatus.AWAITING_TRANSFER).qrImageUrl("qr").build();
+        when(paymentRequestRepository.findById("pay")).thenReturn(Optional.of(p));
+        lenient().when(paymentRequestRepository.save(p)).thenReturn(p);
+        lenient().when(billingTime.now()).thenReturn(handed.plusSeconds(60));
+        return p;
+    }
+
+    private PaymentHandoverRequest cash() {
+        return new PaymentHandoverRequest(BigDecimal.TEN, handed, null, " Giao đủ ", null);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(PaymentDirection.class)
+    void unprovenCashRequiresManualReceiptEvenForRefunds(PaymentDirection direction) {
+        var type = direction == PaymentDirection.LANDLORD_TO_TENANT ? PaymentType.DEPOSIT_REFUND : PaymentType.MONTHLY_RENT;
+        var p = handover(type, direction);
+        var payer = paymentRequestService.toResponse(p, "payer");
+        assertTrue(payer.canReportCash());
+        assertFalse(payer.canConfirmDirect());
+        assertEquals(PaymentMethod.BANK_TRANSFER, payer.paymentMethod());
+        assertTrue(paymentRequestService.toResponse(p, "payee").canConfirmDirect());
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payee", cash()));
+        var report = paymentRequestService.reportCash("pay", "payer", cash());
+        assertEquals(PaymentMethod.CASH, report.paymentMethod());
+        assertEquals("Giao đủ", report.note());
+        assertNull(report.qrImageUrl());
+        assertEquals(handed.plusSeconds(60), report.payerReportedAt());
+        assertFalse(report.canReportCash());
+        paymentRequestService.reportCash("pay", "payer", cash());
+        verify(paymentRequestRepository).save(p);
+        verify(paymentEvidenceRepository, never()).save(any());
+        assertThrows(AppException.class, () -> paymentRequestService.reportTransfer("pay", "payer", null));
+        var hour = java.time.Duration.ofHours(1);
+        when(billingTime.now()).thenReturn(handed.plusSeconds(360000));
+        assertFalse(paymentRequestService.warnReceiptAutoConfirmSoon("pay", handed, hour));
+        assertFalse(paymentRequestService.autoConfirmOverdueReceipt("pay", handed, hour));
+        assertFalse(paymentRequestService.warnRefundAutoConfirmSoon("pay", hour, hour));
+        assertFalse(paymentRequestService.autoConfirmStaleRefund("pay", hour, hour));
+        verify(notifications, never()).onceCreatedAt(any(), any(), any());
+        verify(notifications).enqueueOnce(eq(p),eq(com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_CASH_RECEIPT_NEEDED),
+                eq("payee"),anyString());
+        assertEquals(PaymentStatus.CONFIRMED, paymentRequestService.confirmReceipt("pay", "payee").status());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(PaymentMethod.class)
+    void recipientConfirmationIsFinalAndDoesNotFabricatePayerAction(PaymentMethod method) {
+        var p = handover(PaymentType.INITIAL_PAYMENT_REFUND, PaymentDirection.LANDLORD_TO_TENANT);
+        var r = new PaymentHandoverRequest(BigDecimal.TEN, handed, null, null, method);
+        assertThrows(AppException.class, () -> paymentRequestService.confirmDirect("pay", "payer", r));
+        var confirmed = paymentRequestService.confirmDirect("pay", "payee", r);
+        assertEquals(PaymentStatus.CONFIRMED, confirmed.status());
+        assertEquals(method, confirmed.paymentMethod());
+        assertNull(confirmed.payerReportedAt());
+        assertNull(confirmed.confirmationDueAt());
+        assertFalse(confirmed.canConfirmDirect());
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payer", cash()));
+        paymentRequestService.confirmDirect("pay", "payee", r);
+        verify(paymentRequestRepository).save(p);
+        verify(paymentEventRepository).save(argThat(e -> "payee".equals(e.getActorId())
+                && "TENANT".equals(e.getActorRole()) && e.getFromStatus() == PaymentStatus.AWAITING_TRANSFER));
+    }
+
+    @Test
+    void wrongAmountClosedHoldAndDisputedInvoiceCannotBeSettled() {
+        var p = handover(PaymentType.INITIAL, PaymentDirection.TENANT_TO_LANDLORD);
+        var direct = new PaymentHandoverRequest(BigDecimal.TEN, handed, null, null, PaymentMethod.CASH);
+        assertThrows(AppException.class, () -> paymentRequestService.confirmDirect("pay", "payee", cash()));
+        p.setDueAt(handed);
+        assertThrows(AppException.class, () -> paymentRequestService.confirmDirect("pay", "payee", direct));
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payer", cash()));
+        p.setType(PaymentType.MONTHLY_RENT);
+        p.setTotalAmount(BigDecimal.ONE);
+        assertThrows(AppException.class, () -> paymentRequestService.confirmDirect("pay", "payee", direct));
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payer", cash()));
+        p.setTotalAmount(BigDecimal.TEN);
+        var cases = mock(DisputeCaseRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(paymentRequestService, "disputeCases", cases);
+        when(cases.existsBlockingPayment(null, "pay")).thenReturn(true);
+        assertTrue(paymentRequestService.toResponse(p, "payee").paymentBlocked());
+        assertFalse(paymentRequestService.toResponse(p, "payee").canConfirmDirect());
+        assertThrows(AppException.class, () -> paymentRequestService.confirmDirect("pay", "payee", direct));
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payer", cash()));
+        assertEquals(7037, assertThrows(AppException.class, () -> paymentRequestService.reportTransfer("pay", "payer", null)).getCode());
+        when(paymentRequestRepository.findByInvoiceId("invoice")).thenReturn(Optional.of(p));
+        when(paymentRequestRepository.findByIdForUpdate("pay")).thenReturn(Optional.of(p));
+        assertThrows(IllegalStateException.class, () -> paymentRequestService.cancelMonthlyForRollover("invoice"));
+        assertFalse(paymentRequestService.increaseMonthlyPayment("invoice", BigDecimal.valueOf(20), "[]"));
+        p.setStatus(PaymentStatus.TRANSFER_REPORTED);
+        assertEquals(7037, assertThrows(AppException.class, () -> paymentRequestService.confirmReceipt("pay","payee")).getCode());
+        assertEquals(7037, assertThrows(AppException.class, () -> paymentRequestService.rejectReceipt("pay","payee",
+                new RejectReceiptRequest("Chưa nhận"))).getCode());
+        assertEquals(PaymentStatus.TRANSFER_REPORTED, p.getStatus());
+        verify(paymentRequestRepository, never()).save(any());
+        verifyNoInteractions(notifications);
+    }
+
+    @Test void rejectedProofAndOldDecisionsCannotApplyToReplacementCashReportEvenWithPausedClock() {
+        var p = handover(PaymentType.MONTHLY_RENT, PaymentDirection.TENANT_TO_LANDLORD);
+        p.setPayerReportedAt(handed.plusSeconds(60));
+        p.setStatus(PaymentStatus.TRANSFER_REPORTED);
+        Instant old = p.getPayerReportedAt();
+        var evidence = PaymentEvidence.builder().uploadedBy("payer").storageObjectId("old").declaredTransferTime(old).build();
+        when(paymentEvidenceRepository.findByPaymentRequestIdOrderByCreatedAtDesc("pay")).thenReturn(List.of(evidence));
+        var reason = new RejectReceiptRequest("Chưa nhận");
+        assertEquals(1, paymentRequestService.rejectReceipt("pay","payee", reason, old).evidences().size());
+        var fresh = paymentRequestService.reportCash("pay","payer",cash());
+        assertTrue(fresh.payerReportedAt().isAfter(old));
+        assertTrue(fresh.evidences().isEmpty());
+        assertEquals(7036,assertThrows(AppException.class,()->paymentRequestService.confirmReceipt("pay","payee",old)).getCode());
+        assertEquals(7036,assertThrows(AppException.class,()->paymentRequestService.rejectReceipt("pay","payee",reason,old)).getCode());
+        when(paymentEventRepository.existsByPaymentRequestIdAndEventType("pay",com.hs.payment.model.constant.PaymentEventType.RECEIPT_REJECTED)).thenReturn(true);
+        assertThrows(AppException.class,()->paymentRequestService.confirmReceipt("pay","payee"));
+        assertEquals(PaymentStatus.CONFIRMED,paymentRequestService.confirmReceipt("pay","payee",fresh.payerReportedAt()).status());
+    }
+
+    @Test void disputedReservationSurvivesHoldDeadlineAndCancellation() {
+        var cases = mock(DisputeCaseRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(paymentRequestService, "disputeCases", cases);
+        var p = PaymentRequest.builder().id("pay").rentalRequestId("rental").type(PaymentType.RESERVATION_DEPOSIT)
+                .dueAt(handed).status(PaymentStatus.AWAITING_TRANSFER).build();
+        when(billingTime.now()).thenReturn(handed.plusSeconds(1));
+        when(paymentRequestRepository.findByRentalRequestIdAndType("rental", PaymentType.INITIAL)).thenReturn(Optional.empty());
+        when(paymentRequestRepository.findByRentalRequestIdAndType("rental", PaymentType.RESERVATION_DEPOSIT)).thenReturn(Optional.of(p));
+        when(cases.existsBlockingPayment("rental","pay")).thenReturn(true);
+        assertTrue(paymentRequestService.isHoldProtected("rental"));
+        assertThrows(AppException.class,()->paymentRequestService.handleHoldExpired("rental"));
+        assertThrows(AppException.class,()->paymentRequestService.cancelPaymentByRentalRequest("rental","cancel"));
+        assertEquals(PaymentStatus.AWAITING_TRANSFER,p.getStatus());
+        verify(paymentRequestRepository,never()).save(any());
+    }
+
+    @Test void lateReviewUsesTheActualMethodWithoutRevivingRejectedEvidence() {
+        var p = PaymentRequest.builder().id("pay").payerId("payer").payeeId("payee").type(PaymentType.INITIAL)
+                .direction(PaymentDirection.TENANT_TO_LANDLORD).totalAmount(BigDecimal.TEN)
+                .status(PaymentStatus.REJECTED).payerReportedAt(handed).rejectedAt(handed.plusSeconds(20)).build();
+        when(paymentRequestRepository.save(p)).thenReturn(p);
+        when(billingTime.now()).thenReturn(handed.plusSeconds(90));
+        assertThrows(AppException.class,()->paymentRequestService.confirmLateReceipt(p,"payer",PaymentMethod.CASH));
+        assertThrows(AppException.class,()->paymentRequestService.confirmLateReceipt(p,"payee",null));
+        paymentRequestService.confirmLateReceipt(p,"payee",PaymentMethod.CASH);
+        assertEquals(PaymentMethod.CASH,p.getPaymentMethod());
+        assertEquals(PaymentStatus.CONFIRMED,p.getStatus());
+        assertNull(p.getPayerReportedAt());
+        assertNull(p.getRejectedAt());
+        assertNull(p.getHandedAt());
+        assertThrows(AppException.class,()->paymentRequestService.confirmLateReceipt(p,"payee",PaymentMethod.CASH));
+        verify(paymentRequestRepository).save(p);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(PaymentDirection.class)
+    void resolvedAdminDecisionRequiresManualReceiptEvenWithOldWarning(PaymentDirection direction) {
+        var cases = mock(DisputeCaseRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(paymentRequestService, "disputeCases", cases);
+        boolean refund = direction == PaymentDirection.LANDLORD_TO_TENANT;
+        var p = handover(refund ? PaymentType.DEPOSIT_REFUND : PaymentType.MONTHLY_RENT, direction);
+        p.setStatus(PaymentStatus.TRANSFER_REPORTED);
+        p.setPayerReportedAt(handed.minusSeconds(7200));
+        p.setConfirmationDueAt(handed);
+        when(cases.hasAdminDecisionSince("pay",p.getPayerReportedAt())).thenReturn(true);
+        var hour = java.time.Duration.ofHours(1);
+        if (refund) {
+            assertFalse(paymentRequestService.warnRefundAutoConfirmSoon("pay", hour, hour));
+            assertFalse(paymentRequestService.autoConfirmStaleRefund("pay", hour, hour));
+        } else {
+            assertFalse(paymentRequestService.warnReceiptAutoConfirmSoon("pay",handed,hour));
+            assertFalse(paymentRequestService.autoConfirmOverdueReceipt("pay",handed,hour));
+        }
+        verifyNoInteractions(notifications);
+        assertEquals(PaymentStatus.TRANSFER_REPORTED,p.getStatus());
+        assertEquals(PaymentStatus.CONFIRMED,paymentRequestService.confirmReceipt("pay","payee",p.getPayerReportedAt()).status());
+    }
+
+    @Test
+    void onlyCurrentPrivateProofOwnedByPayerAllowsWarning() {
+        var p = handover(PaymentType.MONTHLY_RENT, PaymentDirection.TENANT_TO_LANDLORD);
+        var r = new PaymentHandoverRequest(BigDecimal.TEN, handed, "proof", null, null);
+        var file = com.hs.storage.model.StorageObject.builder().ownerId("other")
+                .purpose(com.hs.storage.model.constant.StoragePurpose.PAYMENT_PROOF)
+                .visibility(com.hs.storage.model.constant.StorageVisibility.PRIVATE)
+                .status(com.hs.storage.model.constant.StorageStatus.READY)
+                .referenceType("PAYMENT_REQUEST").referenceId("pay").build();
+        when(storageObjectRepository.findById("proof")).thenReturn(Optional.of(file));
+        assertThrows(AppException.class, () -> paymentRequestService.reportCash("pay", "payer", r));
+        file.setOwnerId("payer");
+        paymentRequestService.reportCash("pay", "payer", r);
+        verify(paymentEvidenceRepository).save(argThat(e -> "proof".equals(e.getStorageObjectId())));
+        when(billingTime.now()).thenReturn(p.getConfirmationDueAt());
+        when(notifications.enqueueOnce(eq(p), any(), eq("payee"), any())).thenReturn(true);
+        assertTrue(paymentRequestService.warnReceiptAutoConfirmSoon("pay", handed, java.time.Duration.ofHours(1)));
+        var rejected = paymentRequestService.rejectReceipt("pay", "payee", new RejectReceiptRequest("Chưa nhận"));
+        assertEquals("qr", rejected.qrImageUrl());
+        paymentRequestService.reportCash("pay", "payer", cash());
+        assertNull(p.getCashProofStorageId());
+        assertFalse(paymentRequestService.warnReceiptAutoConfirmSoon("pay", handed, java.time.Duration.ofHours(1)));
+    }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"INITIAL,1000000,0","INITIAL,1000000,2000000","RESERVATION_DEPOSIT,0,2000000"})
@@ -778,9 +984,9 @@ class PaymentRequestServiceTest {
         assertEquals(PaymentStatus.TRANSFER_REPORTED,refund.getStatus());
 
         when(billingTime.now()).thenReturn(reported.plus(java.time.Duration.ofHours(72)));
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(true);
+        when(cases.existsBlockingPayment("rental","refund")).thenReturn(true);
         assertFalse(paymentRequestService.autoConfirmStaleRefund("refund",window,lead)); // open complaint: never
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(false);
+        when(cases.existsBlockingPayment("rental","refund")).thenReturn(false);
 
         assertFalse(paymentRequestService.autoConfirmStaleRefund("refund",window,lead)); // backlog: never warned, never confirmed
         when(notifications.onceCreatedAt(refund,soon,reported.toString())).thenReturn(Optional.of(reported.plus(java.time.Duration.ofHours(60))));
@@ -818,9 +1024,9 @@ class PaymentRequestServiceTest {
         assertFalse(paymentRequestService.warnRefundAutoConfirmSoon("refund",window,lead)); // too early
         when(billingTime.now()).thenReturn(reported.plus(java.time.Duration.ofHours(72)));
         when(billingTime.now()).thenReturn(reported.plus(java.time.Duration.ofHours(50)));
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(true);
+        when(cases.existsBlockingPayment("rental","refund")).thenReturn(true);
         assertFalse(paymentRequestService.warnRefundAutoConfirmSoon("refund",window,lead)); // open complaint: auto-confirm never happens
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(false);
+        when(cases.existsBlockingPayment("rental","refund")).thenReturn(false);
         verify(notifications,never()).enqueueOnce(any(),any(),any(),any());
 
         assertTrue(paymentRequestService.warnRefundAutoConfirmSoon("refund",window,lead));
@@ -910,9 +1116,9 @@ class PaymentRequestServiceTest {
         assertEquals(PaymentStatus.TRANSFER_REPORTED,deposit.getStatus());
 
         when(billingTime.now()).thenReturn(due);
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(true);
+        when(cases.existsBlockingPayment("rental","deposit")).thenReturn(true);
         assertFalse(paymentRequestService.autoConfirmOverdueReceipt("deposit",due,lead)); // open complaint: never
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(false);
+        when(cases.existsBlockingPayment("rental","deposit")).thenReturn(false);
         verifyNoInteractions(receiptEvents);
 
         assertFalse(paymentRequestService.autoConfirmOverdueReceipt("deposit",due,lead)); // backlog: never warned, never confirmed
@@ -959,9 +1165,9 @@ class PaymentRequestServiceTest {
         assertFalse(paymentRequestService.warnReceiptAutoConfirmSoon("deposit",Instant.now(),lead)); // too early
         when(billingTime.now()).thenReturn(due);
         when(billingTime.now()).thenReturn(due.minus(java.time.Duration.ofHours(6)));
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(true);
+        when(cases.existsBlockingPayment("rental","deposit")).thenReturn(true);
         assertFalse(paymentRequestService.warnReceiptAutoConfirmSoon("deposit",Instant.now(),lead)); // open complaint
-        when(cases.existsByRentalRequestIdAndActiveKeyIsNotNull("rental")).thenReturn(false);
+        when(cases.existsBlockingPayment("rental","deposit")).thenReturn(false);
         verify(notifications,never()).enqueueOnce(any(),any(),any(),any());
 
         assertTrue(paymentRequestService.warnReceiptAutoConfirmSoon("deposit",Instant.now(),lead));

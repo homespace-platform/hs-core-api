@@ -169,6 +169,38 @@ class MonthlyBillingServiceTest {
         assertTrue(outbox.rows().isEmpty());assertNull(invoice.getPaymentReminderLoggedAt());
     }
 
+    @Test void mutuallyAgreedStopBillsOnlyPreviousUtilitiesAndNeverCollectsNextRent() {
+        var lease=contracts.findById("contract").orElseThrow();
+        var m=lease.managementState();
+        m.setPauseMode("EXTERNAL_MANAGEMENT");
+        m.setPauseFrom(LocalDate.of(2026,11,1));
+        m.setPauseIndex(1);
+        lease.setManagement(m);
+        var result=service.issue("invoice","landlord",
+                new IssueMonthlyInvoiceRequest(new BigDecimal("150"),new BigDecimal("12"),List.of()));
+        assertEquals(List.of("ELECTRICITY","WATER"),result.lines().stream().map(l->l.type()).toList());
+        assertEquals(0,new BigDecimal("207000").compareTo(result.totalAmount()));
+        assertNull(invoice.getRentPeriodStart());
+    }
+
+    @Test void firstPeriodAfterGapUsesNewMeterReadingsAndDoesNotBillSuspendedMonths() {
+        var lease=contracts.findById("contract").orElseThrow();
+        var m=lease.managementState();
+        m.setSkippedPeriods(",1,2,");
+        m.setRestartElectricity(new BigDecimal("500"));
+        m.setRestartWater(new BigDecimal("42"));
+        lease.setManagement(m);
+        invoice.setPeriodIndex(3);
+        invoice.setPeriodStart(LocalDate.of(2027,1,1));
+        invoice.setPeriodEndExclusive(LocalDate.of(2027,2,1));
+        when(time.today()).thenReturn(LocalDate.of(2027,2,1));
+        when(time.now()).thenReturn(Instant.parse("2027-02-01T02:00:00Z"));
+        var result=service.issue("invoice","landlord",
+                new IssueMonthlyInvoiceRequest(new BigDecimal("510"),new BigDecimal("43"),List.of()));
+        assertEquals(0,new BigDecimal("5051000").compareTo(result.totalAmount()));
+        assertEquals(LocalDate.of(2027,2,1),invoice.getRentPeriodStart());
+    }
+
     @Test
     void firstPeriodSettlesMetersAndExtrasWithoutChargingRentTwice() {
         MonthlyInvoiceResponse result = service.issue("invoice", "landlord",
@@ -977,6 +1009,42 @@ class MonthlyBillingServiceTest {
         assertNotNull(invoice.getDeferredAt());
         assertEquals(new BigDecimal("500000"), invoice.getLateFeeAmount());
         assertEquals(1, service.list("contract", "tenant").get(0).overdueActions().size());
+    }
+
+    @Test void disputedBillIsFrozenAndExcludedDaysAreNotChargedLater() {
+        octoberThreeMonthDemo();
+        var p=PaymentRequest.builder().id("monthly-payment").status(PaymentStatus.OVERDUE).build();
+        when(payments.findByInvoiceId("invoice")).thenReturn(Optional.of(p));
+        when(payments.blocked(p)).thenReturn(true);
+        demoTime("2026-11-27T00:01:00");
+        service.syncContract("contract");
+        assertNull(invoice.getDeferredAt());
+        verify(payments,never()).increaseMonthlyPayment(anyString(),any(),anyString());
+        assertThrows(AppException.class,()->service.deferToNextPeriod("invoice","landlord"));
+        when(payments.blocked(p)).thenReturn(false);
+        when(payments.paymentDisputes(p.getId())).thenReturn(List.of(com.hs.payment.model.DisputeCase.builder()
+                .openedAt(Instant.parse("2026-11-16T04:00:00Z")).resolvedAt(Instant.parse("2026-11-26T04:00:00Z")).build()));
+        service.syncContract("contract");
+        assertEquals(new BigDecimal("100000"),invoice.getLateFeeAmount());
+    }
+
+    @Test void disputeAfterDeferralKeepsNewPeriodIndependent() {
+        octoberThreeMonthDemo(); demoTime("2026-11-27T00:01:00");
+        service.syncContract("contract");
+        assertNotNull(invoice.getDeferredAt());
+        var p=payments.findByInvoiceId("invoice").orElseThrow();
+        when(payments.blocked(p)).thenReturn(true);
+        var next=MonthlyInvoice.builder().id("next").contractId("contract").periodIndex(1)
+                .periodStart(LocalDate.of(2026,11,12)).periodEndExclusive(LocalDate.of(2026,12,12))
+                .status(MonthlyInvoiceStatus.DRAFT).totalAmount(BigDecimal.ZERO).build();
+        when(invoices.findByIdForUpdate("next")).thenReturn(Optional.of(next));
+        when(invoices.findByContractIdAndPeriodIndex("contract",1)).thenReturn(Optional.of(next));
+        demoTime("2026-12-12T00:01:00");
+        var issued=service.issue("next","landlord",new IssueMonthlyInvoiceRequest(new BigDecimal("1560"),new BigDecimal("91"),List.of()));
+        assertEquals(new BigDecimal("5051000"),issued.totalAmount());
+        assertNull(invoice.getDeferredAt());
+        assertNull(invoice.getRolledToInvoiceId());
+        verify(payments,never()).cancelMonthlyForRollover("invoice");
     }
 
     @Test void automaticRolloverCarriesDebtOnceAndCancelsOldQrOnlyWhenNextBillIssues() {

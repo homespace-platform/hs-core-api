@@ -224,22 +224,27 @@ public class DepositAgreementService {
         model.put("landlord",s.getLandlord());model.put("tenant",s.getTenant());model.put("property",s.getProperty());model.put("lease",s.getLease());
         var rent=new LinkedHashMap<String,Object>();rent.put("amountNumber",s.getFinancial().get("amountNumber"));rent.put("amountWords",s.getFinancial().get("amountWords"));model.put("rent",rent);
         model.put("deposit",Map.of("amountNumber",ContractRenderService.formatVND(a.deposit()),"amountWords",VietnameseCurrencyTextConverter.toWords(a.deposit())));
+        boolean cash=p.getPaymentMethod()==PaymentMethod.CASH;
         String next=p.getType()==PaymentType.RESERVATION_DEPOSIT
-            ?"Đã xác nhận cọc giữ chỗ. Tiền thuê tháng đầu chưa nằm trong khoản chuyển này; mở vào ngày bắt đầu thuê "+r.getMoveInDate().format(DATE)+". Xem hạn thực tế trên yêu cầu thanh toán được phát hành. Hai bên ký đủ hợp đồng cọc trước khi ký hợp đồng thuê."
-            :"Đã xác nhận khoản gộp tiền thuê tháng đầu và cọc; không chuyển lại hai khoản này. Hai bên ký đủ hợp đồng cọc rồi tiếp tục ký hợp đồng thuê.";
+            ?"Đã xác nhận cọc giữ chỗ. Tiền thuê tháng đầu chưa nằm trong khoản thanh toán này; mở vào ngày bắt đầu thuê "+r.getMoveInDate().format(DATE)+". Xem hạn thực tế trên yêu cầu thanh toán được phát hành. Hai bên ký đủ hợp đồng cọc trước khi ký hợp đồng thuê."
+            :"Đã xác nhận khoản gộp tiền thuê tháng đầu và cọc; không thanh toán lại hai khoản này. Hai bên ký đủ hợp đồng cọc rồi tiếp tục ký hợp đồng thuê.";
         model.put("depositAgreement",Map.of("number",number,"issuedAtText",STAMP.format(time.now()),"reservationTerms",terms,"nextStepsText",next));
         model.put("rentalRequest",Map.of("reference",r.getId(),"acceptedAtText",STAMP.format(r.getAcceptedAt()),"policyVersion",r.getReservationPolicyVersion(),"policyAcceptedAtText",STAMP.format(r.getReservationPolicyAcceptedAt())));
         model.put("depositPayment",Map.of("typeText",p.getType()==PaymentType.RESERVATION_DEPOSIT?"Cọc giữ chỗ":"Khoản ban đầu gồm tiền thuê và cọc",
             "totalAmountNumber",ContractRenderService.formatVND(p.getTotalAmount()),"rentComponentAmountNumber",ContractRenderService.formatVND(a.rent()),
             "confirmedAmountNumber",ContractRenderService.formatVND(a.deposit()),"confirmedAmountWords",VietnameseCurrencyTextConverter.toWords(a.deposit()),
-            "payerReportedAt",stampOr(p.getPayerReportedAt(),MANUAL),"payeeConfirmedAt",stampOr(p.getPayeeConfirmedAt()!=null?p.getPayeeConfirmedAt():p.getConfirmedAt(),MANUAL),"confirmedAt",stampOr(p.getConfirmedAt(),MANUAL),"transferReference",Objects.toString(p.getTransferReference(),"")));
+            "payerReportedAt",stampOr(p.getPayerReportedAt(),p.getHandedAt()!=null?"Bên nhận xác nhận trực tiếp":MANUAL),
+            "payeeConfirmedAt",stampOr(p.getPayeeConfirmedAt()!=null?p.getPayeeConfirmedAt():p.getConfirmedAt(),MANUAL),
+            "confirmedAt",stampOr(p.getConfirmedAt(),MANUAL),"transferReference",cash?"Không áp dụng (tiền mặt)":Objects.toString(p.getTransferReference(),"")));
         var optional=new ArrayList<Map<String,String>>();
         for(var party:Map.of("landlord",s.getLandlord(),"tenant",s.getTenant()).entrySet()) {
             String side=party.getKey().equals("landlord")?"Bên A":"Bên B";
             row(optional,side+" - Email",party.getValue().get("email"));
         }
         row(optional,"Tầng",s.getProperty().get("floor"));row(optional,"Phạm vi thuê",s.getProperty().get("rentalScope"));
-        row(optional,"Mã ngân hàng do bên giao dịch cung cấp",p.getBankTransactionReference());model.put("depositOptionalRows",optional);
+        if(cash)row(optional,"Phương thức thanh toán","Tiền mặt");
+        else row(optional,"Mã ngân hàng do bên giao dịch cung cấp",p.getBankTransactionReference());
+        model.put("depositOptionalRows",optional);
         return model;
     }
     /** A reconciled-as-received payment may have no payer declaration; say so instead of failing or inventing a time. */

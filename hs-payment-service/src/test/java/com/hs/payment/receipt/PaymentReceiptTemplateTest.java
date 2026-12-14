@@ -47,6 +47,9 @@ class PaymentReceiptTemplateTest {
     assertTrue(html.contains("3.000.000 đ"));
     assertTrue(html.contains("07:00:00 07/11/2026"));
     assertTrue(html.contains("PHIẾU XÁC NHẬN THANH TOÁN"));
+    assertTrue(html.contains("Chuyển khoản ngân hàng trực tiếp"));
+    assertTrue(html.contains("HSREF"));
+    assertFalse(html.contains("Tiền mặt"));
     assertTrue(html.contains("thead{display:table-header-group}"));
     assertTrue(html.contains("inter-vietnamese.woff2"));
     for (String asset : PaymentReceiptPdfRenderer.ASSETS)

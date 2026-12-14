@@ -4,6 +4,7 @@ import com.hs.common.time.BillingTime;
 import com.hs.payment.model.constant.*;
 import com.hs.payment.notification.PaymentNotificationWriter;
 import com.hs.payment.repository.PaymentRequestRepository;
+import com.hs.payment.repository.DisputeCaseRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -20,6 +21,9 @@ public class PaymentDueReminderScheduler {
     private final PaymentNotificationWriter notifications;
     private final BillingTime time;
     private final PlatformTransactionManager transactions;
+    private final DisputeCaseRepository disputeCases;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private PaymentReminderPolicy reminderPolicy;
     private static final int PAGE=100;
     private static final Set<PaymentStatus> UNPAID=Set.of(PaymentStatus.AWAITING_TRANSFER,PaymentStatus.REJECTED);
 
@@ -44,6 +48,8 @@ public class PaymentDueReminderScheduler {
             Instant now=PaymentTimePolicy.usesBillingTime(p)?billingNow:realNow;
             if(p.getDueAt()==null || !p.getDueAt().isAfter(now) || p.getDueAt().isAfter(now.plus(Duration.ofHours(24)))
                     || p.getOpensAt()!=null && p.getOpensAt().isAfter(now) || Objects.equals(p.getReminderForDueAt(),p.getDueAt()))return;
+            if (p.getContractId()!=null && reminderPolicy!=null && reminderPolicy.paused(p.getContractId())) return;
+            if (disputeCases.existsBlockingPayment(p.getRentalRequestId(), p.getId())) return;
             notifications.enqueue(p,PaymentNotificationWriter.Event.PAYMENT_DUE_SOON,p.getPayerId());
             p.setReminderForDueAt(p.getDueAt());payments.save(p);
         });

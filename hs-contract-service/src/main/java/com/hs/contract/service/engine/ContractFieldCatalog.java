@@ -76,7 +76,7 @@ public class ContractFieldCatalog {
         add("rent.amountWords", "Giá thuê bằng chữ", "Giá thuê & Cọc", "TEXT", "Số tiền thuê viết bằng chữ tiếng Việt", "Mười triệu đồng chẵn", ALL);
         add("rent.paymentCycle", "Chu kỳ thanh toán", "Giá thuê & Cọc", "TEXT", "Kỳ hạn trả tiền thuê (Hàng tháng)", "Hàng tháng", ALL);
         add("rent.paymentDueDay", "Hạn đóng tiền hàng tháng", "Giá thuê & Cọc", "TEXT", "Hạn thanh toán tính từ ngày kết thúc kỳ thuê", MonthlyBillingSchedule.paymentDueDescription(), ALL);
-        add("rent.paymentMethod", "Phương thức thanh toán", "Giá thuê & Cọc", "TEXT", "Kênh thanh toán tiền thuê, chuyển khoản trực tiếp vào tài khoản ngân hàng của Bên A", "Chuyển khoản trực tiếp vào tài khoản ngân hàng của Bên A chỉ định trong Hợp đồng này", OPTIONAL);
+        add("rent.paymentMethod", "Phương thức thanh toán", "Giá thuê & Cọc", "TEXT", "Phương thức trả tiền thuê theo thỏa thuận hai bên", ContractRenderService.RENT_PAYMENT_METHODS, OPTIONAL);
         add("deposit.amountNumber", "Tiền cọc bằng số", "Giá thuê & Cọc", "NUMBER", "Số tiền đặt cọc", "10.000.000 VNĐ", ALL);
         add("deposit.amountWords", "Tiền cọc bằng chữ", "Giá thuê & Cọc", "TEXT", "Số tiền đặt cọc viết bằng chữ tiếng Việt", "Mười triệu đồng chẵn", ALL);
         add("deposit.description", "Nội dung quy định cọc", "Giá thuê & Cọc", "TEXT", "Chi tiết điều khoản cọc và hoàn trả tiền cọc, đọc cùng điều khoản xử lý vi phạm", "Phần cọc còn phải hoàn được chuyển cho bên thuê sau khi bàn giao và quyết toán, trừ trường hợp xử lý theo điều khoản vi phạm đã ký.", OPTIONAL);
@@ -102,10 +102,10 @@ public class ContractFieldCatalog {
         // --- Thanh toán ban đầu (Schema V3) ---
         add("payment.initial.status", "Trạng thái thanh toán ban đầu", "Thanh toán ban đầu", "TEXT", "Trạng thái xác nhận thanh toán ban đầu trước khi ký hợp đồng", "Khoản chuyển đã được hai bên xác nhận", OPTIONAL);
         add("payment.initial.paidAt", "Thời điểm thanh toán ban đầu", "Thanh toán ban đầu", "TEXT", "Thời gian hoàn tất thanh toán ban đầu", "15/09/2026 14:30:00", OPTIONAL);
-        add("payment.initial.payerReportedAt", "Thời điểm người thuê báo chuyển", "Thanh toán ban đầu", "TEXT", "Thời điểm Bên B khai báo chuyển khoản trên hệ thống", "15/09/2026 14:30:00", OPTIONAL);
+        add("payment.initial.payerReportedAt", "Thời điểm người thuê báo thanh toán", "Thanh toán ban đầu", "TEXT", "Thời điểm Bên B khai báo thanh toán trên hệ thống, nếu có", "15/09/2026 14:30:00", OPTIONAL);
         add("payment.initial.payeeConfirmedAt", "Thời điểm chủ nhà xác nhận", "Thanh toán ban đầu", "TEXT", "Thời điểm Bên A xác nhận đã nhận đủ tiền", "15/09/2026 14:45:00", OPTIONAL);
         add("payment.initial.confirmedAt", "Thời điểm xác nhận hoàn tất", "Thanh toán ban đầu", "TEXT", "Thời điểm xác nhận hoàn tất", "15/09/2026 14:45:00", OPTIONAL);
-        add("payment.initial.transferReference", "Mã nội dung chuyển khoản", "Thanh toán ban đầu", "TEXT", "Mã nội dung chuyển khoản VietQR", "HS7K29P4A1", OPTIONAL);
+        add("payment.initial.transferReference", "Tham chiếu thanh toán", "Thanh toán ban đầu", "TEXT", "Mã nội dung chuyển khoản VietQR hoặc Tiền mặt", "HS7K29P4A1", OPTIONAL);
         add("payment.initial.bankTransactionReference", "Mã giao dịch ngân hàng", "Thanh toán ban đầu", "TEXT", "Mã tham chiếu ngân hàng Bên B cung cấp", "FT2625901234", OPTIONAL);
         add("payment.initial.transactionCode", "Mã tham chiếu thanh toán", "Thanh toán ban đầu", "TEXT", "Mã nội dung chuyển khoản hoặc mã giao dịch", "HS7K29P4A1", OPTIONAL);
         add("payment.initial.totalAmount", "Tổng số tiền ban đầu", "Thanh toán ban đầu", "TEXT", "Tổng khoản tiền người thuê đã thanh toán", "20.000.000 VNĐ", OPTIONAL);

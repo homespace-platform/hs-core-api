@@ -677,7 +677,8 @@ public class StorageServiceImpl implements StorageService {
                 maxSize = 500 * MIB;
             }
             case PAYMENT_PROOF -> {
-                typeAllowed = IMAGE_TYPES.contains(contentType) || contentType.equals("application/pdf");
+                typeAllowed = IMAGE_TYPES.contains(contentType) || contentType.equals("application/pdf")
+                        || contentType.equals("video/mp4");
                 maxSize = 15 * MIB;
             }
             case BRANCH_COVER_IMAGE -> {
@@ -692,6 +693,16 @@ public class StorageServiceImpl implements StorageService {
         }
         if (!typeAllowed) throw new AppException(StorageErrorCode.STORAGE_INVALID_FILE_TYPE);
         if (size > maxSize) throw new AppException(StorageErrorCode.STORAGE_FILE_TOO_LARGE);
+    }
+
+    /** Accept common MP4 major brands only, not any ISO BMFF (e.g. HEIC or QuickTime). */
+    private static boolean mp4Header(byte[] header) {
+        if (header.length < 16) return false;
+        int size = java.nio.ByteBuffer.wrap(header).getInt();
+        if (size < 16 || size > 64 || size % 4 != 0 || size > header.length) return false;
+        String box = new String(header, 4, 4, java.nio.charset.StandardCharsets.US_ASCII);
+        String brand = new String(header, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
+        return "ftyp".equals(box) && Set.of("isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ").contains(brand);
     }
 
     private void validateMagicBytes(StoragePurpose purpose, String contentType, byte[] data) {
@@ -734,7 +745,7 @@ public class StorageServiceImpl implements StorageService {
         }
 
         if (purpose == StoragePurpose.PAYMENT_PROOF) {
-            if (!isJpeg && !isPng && !isWebp && !isPdf) {
+            if ("video/mp4".equals(contentType) ? !mp4Header(data) : !isJpeg && !isPng && !isWebp && !isPdf) {
                 log.warn("Invalid magic bytes for PAYMENT_PROOF with declared contentType {}", contentType);
                 throw new AppException(StorageErrorCode.STORAGE_INVALID_FILE_TYPE);
             }

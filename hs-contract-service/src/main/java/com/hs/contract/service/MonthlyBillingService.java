@@ -45,6 +45,17 @@ import java.math.RoundingMode;
 
 @Service @RequiredArgsConstructor @Slf4j
 public class MonthlyBillingService {
+    @org.springframework.beans.factory.annotation.Autowired private LeaseBillingPolicy management;
+
+    private void billingActivity(Contract c) {
+        var m = c.managementState();
+        m.setManagementActivityAt(time.now());
+        if (m.getInactivityWarningAt()!=null) {
+            m.setInactivityWarningAt(null);
+            m.record("BILLING_ACTIVITY", "PARTY", time.now());
+        }
+        c.setManagement(m);
+    }
     @org.springframework.beans.factory.annotation.Autowired
     private ContractLifecycleService lifecycle;
     @org.springframework.beans.factory.annotation.Autowired
@@ -77,6 +88,7 @@ public class MonthlyBillingService {
         validateExtension(payload);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), tenantId);
+        billingActivity(contract);
         if (!tenantId.equals(contract.getTenantId())) throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
         validateExtensionClock(invoice);
         reconcile(invoice);
@@ -96,6 +108,7 @@ public class MonthlyBillingService {
     public MonthlyInvoiceResponse decidePaymentExtension(String invoiceId, String requestId, String landlordId, boolean approve) {
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract);
         requireLandlord(contract, landlordId);
         validateExtensionClock(invoice);
         reconcile(invoice); // Expire pending requests even if the scheduler has not run.
@@ -120,6 +133,7 @@ public class MonthlyBillingService {
         validateExtension(payload);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract);
         requireLandlord(contract, landlordId);
         validateExtensionClock(invoice);
         reconcile(invoice);
@@ -176,6 +190,7 @@ public class MonthlyBillingService {
         validateTerminationReason(payload == null ? null : payload.reason());
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract);
         requireLandlord(contract, landlordId);
         validateExtensionClock(invoice);
         reconcile(invoice);
@@ -212,6 +227,7 @@ public class MonthlyBillingService {
             throw new AppException(ContractErrorCode.TERMINATION_NOTICE_INVALID);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), tenantId);
+        billingActivity(contract);
         if (!tenantId.equals(contract.getTenantId())) throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
         reconcile(invoice);
         var notice = requireUnilateral(contract, invoiceId, noticeId, payload.expectedVersion());
@@ -234,7 +250,8 @@ public class MonthlyBillingService {
         validateTerminationReason(payload == null ? null : payload.reason());
         if (payload.approve() == null) throw new AppException(ContractErrorCode.TERMINATION_NOTICE_INVALID);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
-        Contract contract = requireParty(invoice.getContractId(), landlordId); requireLandlord(contract, landlordId);
+        Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract); requireLandlord(contract, landlordId);
         reconcile(invoice);
         var notice = requireUnilateral(contract, invoiceId, noticeId, payload.expectedVersion());
         if (!billable(contract) || notice.status() != UnilateralTerminationNotice.Status.REVIEW_REQUESTED
@@ -263,7 +280,8 @@ public class MonthlyBillingService {
             UnilateralTerminationPayloads.Version payload) {
         if (payload == null) throw new AppException(ContractErrorCode.TERMINATION_NOTICE_INVALID);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
-        Contract contract = requireParty(invoice.getContractId(), landlordId); requireLandlord(contract, landlordId);
+        Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract); requireLandlord(contract, landlordId);
         reconcile(invoice);
         var notice = requireUnilateral(contract, invoiceId, noticeId, payload.expectedVersion());
         if (!notice.pending() || !billable(contract)) throw new AppException(ContractErrorCode.TERMINATION_NOT_ALLOWED);
@@ -281,7 +299,8 @@ public class MonthlyBillingService {
         if (payload == null || !payload.vacantPossessionConfirmed() || !payload.keysAndAssetsReturned())
             throw new AppException(ContractErrorCode.TERMINATION_NOT_ALLOWED);
         MonthlyInvoice invoice = lockInvoice(invoiceId);
-        Contract contract = requireParty(invoice.getContractId(), landlordId); requireLandlord(contract, landlordId);
+        Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract); requireLandlord(contract, landlordId);
         var notice = requireUnilateral(contract, invoiceId, noticeId, payload.expectedVersion());
         if (contract.getStatus() != ContractStatus.TERMINATED || notice.status() != UnilateralTerminationNotice.Status.ENDED || notice.handoverAt() != null)
             throw new AppException(ContractErrorCode.TERMINATION_NOT_ALLOWED);
@@ -323,6 +342,7 @@ public class MonthlyBillingService {
                 && !time.now().isBefore(notice.notifiedAt()) && time.now().isBefore(notice.respondBy()) && unsettledAndUnreported(invoice.getId());
     }
     private boolean hasNextUnissuedPeriod(Contract contract, MonthlyInvoice invoice) {
+        if (contract.managementState().skips(invoice.getPeriodIndex()+1)) return false;
         return rentalRequests.findById(contract.getRentalRequestId()).map(r -> leaseMonths(contract,r) != null
                 && invoice.getPeriodIndex() + 1 < leaseMonths(contract,r)).orElse(false)
                 && invoices.findByContractIdAndPeriodIndex(contract.getId(),invoice.getPeriodIndex()+1)
@@ -458,6 +478,7 @@ public class MonthlyBillingService {
                                                        CreateOverdueActionRequest request) {
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract);
         if (!landlordId.equals(contract.getLandlordId()))
             throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
         if (contract.getStatus() != ContractStatus.ACTIVE || invoice.getStatus() != MonthlyInvoiceStatus.OVERDUE
@@ -497,6 +518,7 @@ public class MonthlyBillingService {
                                                              String tenantId, AcknowledgeOverdueActionRequest request) {
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), tenantId);
+        billingActivity(contract);
         if (!tenantId.equals(contract.getTenantId())) throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
         if (request == null || request.note() == null || request.note().trim().length() > 1000)
             throw new AppException(ContractErrorCode.OVERDUE_ACTION_INVALID);
@@ -523,12 +545,14 @@ public class MonthlyBillingService {
     public MonthlyInvoiceResponse deferToNextPeriod(String invoiceId, String landlordId) {
         MonthlyInvoice invoice = lockInvoice(invoiceId);
         Contract contract = requireParty(invoice.getContractId(), landlordId);
+        billingActivity(contract);
         if (!landlordId.equals(contract.getLandlordId()))
             throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
         RentalRequest rental = rentalRequests.findById(contract.getRentalRequestId())
                 .orElseThrow(() -> new AppException(ContractErrorCode.INVOICE_TERMS_INCOMPLETE));
         reconcile(invoice);
-        if (contract.getStatus() != ContractStatus.ACTIVE || activeTerminationProposal(contract) || extensionActive(invoice)
+        if (contract.getStatus() != ContractStatus.ACTIVE || contract.managementState().skips(invoice.getPeriodIndex()+1)
+                || activeTerminationProposal(contract) || extensionActive(invoice)
                 || leaseMonths(contract, rental) == null
                 || invoice.getPeriodIndex() + 1 >= leaseMonths(contract, rental)
                 || invoice.getStatus() != MonthlyInvoiceStatus.OVERDUE || invoice.getDueAt() == null
@@ -537,6 +561,7 @@ public class MonthlyBillingService {
         if (invoices.findByContractIdAndPeriodIndex(contract.getId(), invoice.getPeriodIndex() + 1)
                 .filter(next -> next.getStatus() != MonthlyInvoiceStatus.DRAFT).isPresent())
             throw new AppException(ContractErrorCode.OVERDUE_DEFERRAL_NOT_ALLOWED);
+        if (paymentBlocked(invoice)) throw new AppException(ContractErrorCode.OVERDUE_DEFERRAL_NOT_ALLOWED);
         if (invoice.getDeferredAt() != null) return response(invoice);
         reconcile(invoice);
         PaymentStatus paymentStatus = payments.findByInvoiceId(invoiceId)
@@ -793,7 +818,9 @@ public class MonthlyBillingService {
         Contract contract = contracts.findById(invoice.getContractId())
                 .orElseThrow(() -> new AppException(ContractErrorCode.CONTRACT_NOT_FOUND));
         if (!contract.getLandlordId().equals(landlordId)) throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
-        if (!billable(contract)) throw new AppException(ContractErrorCode.INVOICE_NOT_ACTIVE);
+        billingActivity(contract);
+        if (!billable(contract) || contract.managementState().skips(invoice.getPeriodIndex()))
+            throw new AppException(ContractErrorCode.INVOICE_NOT_ACTIVE);
         if (invoice.getStatus() != MonthlyInvoiceStatus.DRAFT
                 || time.today().isBefore(invoice.getPeriodEndExclusive().minusDays(1))
                 || !time.now().isBefore(meterDeadline(invoice)))
@@ -828,12 +855,14 @@ public class MonthlyBillingService {
         Contract contract = contracts.findById(invoice.getContractId())
                 .orElseThrow(() -> new AppException(ContractErrorCode.CONTRACT_NOT_FOUND));
         if (!contract.getLandlordId().equals(landlordId)) throw new AppException(ContractErrorCode.CONTRACT_FORBIDDEN);
-        if (!billable(contract)) throw new AppException(ContractErrorCode.INVOICE_NOT_ACTIVE);
+        if (!billable(contract) || contract.managementState().skips(invoice.getPeriodIndex()))
+            throw new AppException(ContractErrorCode.INVOICE_NOT_ACTIVE);
+        if (!automatic) billingActivity(contract);
         // The landlord may close the meters and publish on the final day of the period.
         if (invoice.getStatus() != MonthlyInvoiceStatus.DRAFT
                 || time.today().isBefore(invoice.getPeriodEndExclusive().minusDays(1)))
             throw new AppException(ContractErrorCode.INVOICE_NOT_READY);
-        if (invoice.getPeriodIndex() > 0) {
+        if (invoice.getPeriodIndex() > 0 && !contract.managementState().skips(invoice.getPeriodIndex()-1)) {
             MonthlyInvoice previous = invoices.findByContractIdAndPeriodIndex(
                     contract.getId(), invoice.getPeriodIndex() - 1)
                     .orElseThrow(() -> new AppException(ContractErrorCode.INVOICE_NOT_READY));
@@ -863,7 +892,8 @@ public class MonthlyBillingService {
         if (leaseMonths(contract, rental) == null || leaseMonths(contract, rental) <= invoice.getPeriodIndex()
                 || rental.getMoveInDate() == null)
             throw new AppException(ContractErrorCode.INVOICE_TERMS_INCOMPLETE);
-        if (invoice.getPeriodIndex() + 1 < leaseMonths(contract, rental)) {
+        if (invoice.getPeriodIndex() + 1 < leaseMonths(contract, rental)
+                && !contract.managementState().skips(invoice.getPeriodIndex()+1)) {
             ContractRevision rentRevision = terms == null ? revision : terms.at(contract, invoice.getPeriodEndExclusive());
             Map<String, Object> rentFinancial = read(rentRevision.getFinancialSnapshot(), new TypeReference<Map<String, Object>>() {});
             BigDecimal rent = decimal(rentFinancial.get("amountValue"));
@@ -883,6 +913,7 @@ public class MonthlyBillingService {
             if(!nextStart.isBefore(coveredThrough)) {
                 int cycle=rentFinancial.get("paymentCycleMonths")==null?1:FreeFormAmendmentTerms.integer(rentFinancial.get("paymentCycleMonths"),1,12);
                 int months=Math.min(cycle,leaseMonths(contract,rental)-invoice.getPeriodIndex()-1);
+                while (months > 1 && contract.managementState().skips(invoice.getPeriodIndex()+months)) months--;
                 LocalDate nextEnd=rental.getMoveInDate().plusMonths(invoice.getPeriodIndex()+1L+months);
                 invoice.setRentPeriodStart(nextStart);invoice.setRentPeriodEndExclusive(nextEnd);
                 lines.add(new InvoiceLine("RENT", (months==1?"Tiền phòng tháng "+(invoice.getPeriodIndex()+2):"Tiền phòng " + months + " tháng")
@@ -936,12 +967,17 @@ public class MonthlyBillingService {
             }
         }
         MonthlyInvoice carryFrom = null;
-        if (invoice.getPeriodIndex() > 0) {
+        if (invoice.getPeriodIndex() > 0 && !contract.managementState().skips(invoice.getPeriodIndex()-1)) {
             MonthlyInvoice previous = invoices.findByContractIdAndPeriodIndex(
                     contract.getId(), invoice.getPeriodIndex() - 1).orElseThrow();
             reconcile(previous);
             autoDeferIdleInvoice(previous);
-            if (previous.getDeferredAt() != null && previous.getStatus() != MonthlyInvoiceStatus.PAID
+            if (previous.getDeferredAt() != null && paymentBlocked(previous)) {
+                // Keep the disputed balance on its original payment when the next bill is issued.
+                previous.setDeferredAt(null);
+                previous.setResolutionMode(null);
+                invoices.save(previous);
+            } else if (previous.getDeferredAt() != null && previous.getStatus() != MonthlyInvoiceStatus.PAID
                     && previous.getStatus() != MonthlyInvoiceStatus.ROLLED_OVER) {
                 PaymentStatus oldStatus = payments.findByInvoiceId(previous.getId())
                         .map(PaymentRequest::getStatus).orElse(null);
@@ -1018,11 +1054,16 @@ public class MonthlyBillingService {
         RentalRequest rental = rentalRequests.findById(contract.getRentalRequestId()).orElse(null);
         if (rental == null || rental.getMoveInDate() == null || leaseMonths(contract, rental) == null) return;
         LocalDate start = rental.getMoveInDate();
+        if (management != null) management.inspect(contract, invoices.findByContractIdOrderByPeriodIndexDesc(contractId));
+        boolean paused = contract.managementState().paused(time.today());
         var announcedDrafts=new java.util.HashSet<String>();
         for (int index = 0; index < leaseMonths(contract, rental); index++) {
             LocalDate end = start.plusMonths(index + 1);
             if(contract.getAgreedEarlyEndExclusive()!=null&&end.isAfter(contract.getAgreedEarlyEndExclusive()))end=contract.getAgreedEarlyEndExclusive();
             if (end.minusDays(1).isAfter(time.today())) break;
+            // A mutually agreed stop takes effect at a period boundary. The preceding costs still belong
+            // to the on-platform period, but issue() below must not add next period's rent.
+            if (contract.managementState().skips(index) || paused && "PAUSED_INACTIVITY".equals(contract.managementState().getPauseMode())) continue;
             int period = index;
             if (invoices.findByContractIdAndPeriodIndex(contractId, period).isEmpty()) {
                 MonthlyInvoice draft = invoices.saveAndFlush(MonthlyInvoice.builder()
@@ -1036,6 +1077,7 @@ public class MonthlyBillingService {
         for (MonthlyInvoice invoice : invoices.findByContractIdOrderByPeriodIndexDesc(contractId)) {
             MonthlyInvoice locked = lockInvoice(invoice.getId());
             reconcile(locked);
+            if (paused) continue;
             autoDeferIdleInvoice(locked);
             processMilestones(contract, locked, !announcedDrafts.contains(locked.getId()));
         }
@@ -1067,9 +1109,11 @@ public class MonthlyBillingService {
     /** @param announce false only for the invoice issued in this very transaction (its ISSUED notice covers current state). */
     private void reconcile(MonthlyInvoice invoice, boolean announce) {
         Contract noticeContract = contracts.findById(invoice.getContractId()).orElse(null);
+        boolean paused = noticeContract!=null && noticeContract.managementState().paused(time.today());
         var notice = unilateralFor(noticeContract, invoice.getId());
         if (notice != null && notice.pending()) {
             payments.lockMonthlyPayment(invoice.getId());
+            if (paymentBlocked(invoice)) return;
             syncUnilateral(noticeContract, invoice, payments.findByInvoiceId(invoice.getId()).orElse(null));
         }
         if (invoice.getStatus() == MonthlyInvoiceStatus.PAID || invoice.getStatus() == MonthlyInvoiceStatus.DRAFT
@@ -1078,6 +1122,7 @@ public class MonthlyBillingService {
         // Also needed when reconciling the previous bill during next-period issue.
         payments.lockMonthlyPayment(invoice.getId());
         Optional<PaymentRequest> payment = payments.findByInvoiceId(invoice.getId());
+        if (payment.filter(p -> p.getStatus()!=PaymentStatus.CONFIRMED && payments.blocked(p)).isPresent()) return;
         boolean tenantInformed = false; // one tenant notice per reconcile: expiry wins over overdue and fee notices
         PaymentExtension request = pendingExtension(invoice).orElse(null);
         if (request != null) {
@@ -1086,7 +1131,7 @@ public class MonthlyBillingService {
                 replaceExtension(invoice, request.decide(settled ? PaymentExtension.Status.CLOSED : PaymentExtension.Status.EXPIRED,
                         time.now(), "SYSTEM", null));
                 invoices.save(invoice);
-                if (!settled) { // a paid request closes silently: the receipt notice already told the payer
+                if (!settled && !paused) { // a paid request closes silently: the receipt notice already told the payer
                     notifyTenant(invoice, Event.INVOICE_EXTENSION_EXPIRED);
                     tenantInformed = true;
                 }
@@ -1109,7 +1154,7 @@ public class MonthlyBillingService {
                 log.info("BILLING_TERMINATION_CANCELLED_BY_PAYMENT contract={} invoice={}",
                         contract.getId(), invoice.getId());
             }
-        } else if (payment.isPresent() && payment.get().getStatus() != PaymentStatus.TRANSFER_REPORTED
+        } else if (!paused && payment.isPresent() && payment.get().getStatus() != PaymentStatus.TRANSFER_REPORTED
                 && contracts.findById(invoice.getContractId())
                     .map(this::billable).orElse(false)
                 && invoice.getDueAt() != null && invoice.getDueAt().isBefore(time.now())) {
@@ -1138,7 +1183,8 @@ public class MonthlyBillingService {
                 || invoice.getDueAt() == null || time.now().isBefore(MonthlyBillingSchedule.autoRolloverAt(invoice.getDueAt()))
                 || invoice.getDeferredAt() != null || pendingExtension(invoice).isPresent()) return;
         Contract contract = contracts.findById(invoice.getContractId()).orElse(null);
-        if (!canResolveOverdue(contract, invoice)) return;
+        if (!canResolveOverdue(contract, invoice) || contract.managementState().paused(time.today())
+                || contract.managementState().skips(invoice.getPeriodIndex()+1)) return;
         RentalRequest rental = rentalRequests.findById(contract.getRentalRequestId()).orElse(null);
         // Never manufacture a fourth bill or rewrite an already issued next bill.
         if (rental == null || leaseMonths(contract, rental) == null
@@ -1163,7 +1209,8 @@ public class MonthlyBillingService {
 
     private void autoIssueDue(String contractId) {
         Contract contract = contracts.findById(contractId).orElse(null);
-        if (!billable(contract)) return;
+        if (!billable(contract) || contract.managementState().paused(time.today())
+                && "PAUSED_INACTIVITY".equals(contract.managementState().getPauseMode())) return;
         List<MonthlyInvoice> ordered = new ArrayList<>(invoices.findByContractIdOrderByPeriodIndexDesc(contractId));
         ordered.sort(Comparator.comparingInt(MonthlyInvoice::getPeriodIndex));
         for (MonthlyInvoice invoice : ordered) {
@@ -1173,8 +1220,10 @@ public class MonthlyBillingService {
                 new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                     MonthlyInvoice draft = lockInvoice(invoice.getId());
                     if (draft.getStatus() != MonthlyInvoiceStatus.DRAFT) return;
-                    fillMissingMeters(contract, draft);
-                    if (!autoReady(contract, draft)) return;
+                    Contract current = contracts.findById(contractId).orElseThrow();
+                    if (!billable(current) || current.managementState().skips(draft.getPeriodIndex())) return;
+                    fillMissingMeters(current, draft);
+                    if (!autoReady(current, draft)) return;
                     List<IssueMonthlyInvoiceRequest.ExtraCharge> extras = readList(draft.getDraftExtraChargesSnapshot(),
                             new TypeReference<List<IssueMonthlyInvoiceRequest.ExtraCharge>>() {});
                     issue(draft.getId(), contract.getLandlordId(),
@@ -1189,7 +1238,7 @@ public class MonthlyBillingService {
     }
 
     private boolean autoReady(Contract contract, MonthlyInvoice invoice) {
-        if (invoice.getPeriodIndex() > 0) {
+        if (invoice.getPeriodIndex() > 0 && !contract.managementState().skips(invoice.getPeriodIndex()-1)) {
             MonthlyInvoice previous = invoices.findByContractIdAndPeriodIndex(
                     contract.getId(), invoice.getPeriodIndex() - 1).orElse(null);
             if (previous == null || previous.getStatus() == MonthlyInvoiceStatus.DRAFT) return false;
@@ -1207,6 +1256,7 @@ public class MonthlyBillingService {
     }
 
     private void processMilestones(Contract contract, MonthlyInvoice invoice, boolean announce) {
+        if (contract.managementState().paused(time.today()) || paymentBlocked(invoice)) return;
         Instant now = time.now();
         boolean changed = false;
         if (invoice.getStatus() == MonthlyInvoiceStatus.DRAFT) {
@@ -1265,6 +1315,11 @@ public class MonthlyBillingService {
                 PaymentStatus.REJECTED).contains(payment.getStatus())) return false;
         Contract contract = contracts.findById(invoice.getContractId()).orElse(null);
         if (contract == null) return false;
+        // Never charge days spent outside the platform, even on the first tick after both parties resume.
+        var m = contract.managementState();
+        if (m.paused(time.today()) || m.getResumeIndex()!=null && invoice.getPeriodIndex()<m.getResumeIndex()
+                || m.getSkippedPeriods()!=null && java.util.Arrays.stream(m.getSkippedPeriods().split(","))
+                    .filter(i -> !i.isBlank()).anyMatch(i -> Integer.parseInt(i)>invoice.getPeriodIndex())) return false;
         if (contract.getTerminationAcceptedAt() != null && contract.getTerminationCompletedAt() == null) return false;
         ContractRevision revision = costRevision(contract, invoice);
         if (revision == null) return false;
@@ -1276,13 +1331,14 @@ public class MonthlyBillingService {
         if(approved!=null) {
             // Missing metadata belongs to an older decision; never retroactively introduce a fee.
             if(!Boolean.TRUE.equals(approved.lateFeeResumesAfterDue()) || !Objects.equals(approved.newDueAt(),invoice.getDueAt()))return false;
-            calculated=resumedExtensionFee(policy,approved,time.now());
+            calculated=resumedExtensionFee(policy,approved,feeClock(payment,approved.newDueAt()));
         }else {
             Instant feeDueAt=invoice.getOriginalDueAt()==null?invoice.getDueAt():invoice.getOriginalDueAt();
+            Instant asOf = feeClock(payment,feeDueAt);
             boolean perDay=policy.mode()==LatePaymentPolicy.Mode.FIXED_PER_DAY;
             calculated=new InvoiceLine("LATE_FEE","Phí chậm thanh toán",
-                    perDay?BigDecimal.valueOf(policy.chargedDays(feeDueAt,time.now(),BillingTime.ZONE)):BigDecimal.ONE,
-                    policy.amount(),policy.accrued(feeDueAt,time.now(),BillingTime.ZONE),perDay?"ngày":"lần");
+                    perDay?BigDecimal.valueOf(policy.chargedDays(feeDueAt,asOf,BillingTime.ZONE)):BigDecimal.ONE,
+                    policy.amount(),policy.accrued(feeDueAt,asOf,BillingTime.ZONE),perDay?"ngày":"lần");
         }
         BigDecimal accrued=calculated.amount();
         BigDecimal previous = invoice.getLateFeeAmount() == null ? BigDecimal.ZERO : invoice.getLateFeeAmount();
@@ -1306,6 +1362,25 @@ public class MonthlyBillingService {
             return true;
         }
         return false;
+    }
+
+    // Late fees count local date boundaries. Remove disputed days before applying grace and caps.
+    private Instant feeClock(PaymentRequest payment, Instant due) {
+        Instant now = time.now();
+        if (due == null || !now.isAfter(due)) return now;
+        LocalDate cursor = due.atZone(BillingTime.ZONE).toLocalDate();
+        long excluded = 0;
+        for (var dispute : payments.paymentDisputes(payment.getId())) {
+            if (dispute.getResolvedAt()==null) continue;
+            LocalDate start = dispute.getOpenedAt().atZone(BillingTime.ZONE).toLocalDate();
+            LocalDate end = dispute.getResolvedAt().atZone(BillingTime.ZONE).toLocalDate();
+            if (cursor.isBefore(start)) cursor = start;
+            if (end.isAfter(cursor)) {
+                excluded += end.toEpochDay() - cursor.toEpochDay();
+                cursor = end;
+            }
+        }
+        return now.atZone(BillingTime.ZONE).minusDays(excluded).toInstant();
     }
 
     /** Add only newly overdue days to the reviewed amount; the invoice-wide day/money cap never resets. */
@@ -1364,6 +1439,12 @@ public class MonthlyBillingService {
     }
 
     private BigDecimal meterStart(Contract contract, MonthlyInvoice invoice, String key, boolean electric) {
+        if (invoice.getPeriodIndex() > 0 && contract.managementState().skips(invoice.getPeriodIndex()-1)) {
+            var m = contract.managementState();
+            var baseline = electric ? m.getRestartElectricity() : m.getRestartWater();
+            if (baseline == null) throw new AppException(ContractErrorCode.INVOICE_TERMS_INCOMPLETE);
+            return baseline;
+        }
         if (invoice.getPeriodIndex() > 0) {
             MonthlyInvoice previous = invoices.findByContractIdAndPeriodIndex(contract.getId(), invoice.getPeriodIndex() - 1)
                     .orElseThrow(() -> new AppException(ContractErrorCode.INVOICE_TERMS_INCOMPLETE));
@@ -1466,7 +1547,7 @@ public class MonthlyBillingService {
         BillingPeriodView billingPeriod = BillingPeriodView.from(i,
                 rental == null ? null : leaseMonths(contract, rental), rental == null ? null : rental.getMoveInDate(),
                 displayLines.stream().anyMatch(line -> "RENT".equals(line.type())));
-        boolean canDefer = contract != null && rentalRequests.findById(contract.getRentalRequestId())
+        boolean canDefer = contract != null && !paymentBlocked(i) && rentalRequests.findById(contract.getRentalRequestId())
                 .map(r -> leaseMonths(contract, r) != null && i.getPeriodIndex() + 1 < leaseMonths(contract, r))
                 .orElse(false)
                 && invoices.findByContractIdAndPeriodIndex(i.getContractId(), i.getPeriodIndex() + 1)
@@ -1549,8 +1630,12 @@ public class MonthlyBillingService {
         return readList(invoice.getOverdueActionsSnapshot(), new TypeReference<List<OverdueAction>>() {});
     }
 
+    private boolean paymentBlocked(MonthlyInvoice invoice) {
+        return invoice.getPaymentRequestId()!=null && payments.findByInvoiceId(invoice.getId()).map(payments::blocked).orElse(false);
+    }
+
     private boolean unsettledAndUnreported(String invoiceId) {
-        return payments.findByInvoiceId(invoiceId).map(p -> List.of(
+        return payments.findByInvoiceId(invoiceId).map(p -> !payments.blocked(p) && List.of(
                 PaymentStatus.AWAITING_TRANSFER, PaymentStatus.OVERDUE, PaymentStatus.REJECTED)
                 .contains(p.getStatus())).orElse(false);
     }

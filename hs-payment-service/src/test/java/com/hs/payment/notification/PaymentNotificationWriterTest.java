@@ -33,7 +33,8 @@ class PaymentNotificationWriterTest {
         var capture=org.mockito.ArgumentCaptor.forClass(PaymentNotificationOutbox.class);verify(outbox).save(capture.capture());
         var row=capture.getValue();var event=json.readTree(row.getPayload());
         assertEquals(row.getEventId(),event.get("eventId").asText());assertEquals("stored-payee",event.get("recipients").get(0).asText());
-        assertEquals(Set.of("paymentId"),fields(event.get("data")));
+        assertEquals(Set.of("paymentId","paymentMethod"),fields(event.get("data")));
+        assertEquals("BANK_TRANSFER",event.at("/data/paymentMethod").asText());
         when(outbox.existsByEventId(row.getEventId())).thenReturn(true);
         assertFalse(writer.enqueueOnce(payment,type,"stored-payee","report-1"));verify(outbox,times(1)).save(any());
         assertTrue(writer.enqueueOnce(payment,type,"stored-payee","report-2")); // a new report is a new warning
@@ -51,7 +52,12 @@ class PaymentNotificationWriterTest {
             assertEquals(1,e.get("version").asInt());assertEquals(row.getEventId(),e.get("eventId").asText());
             assertTrue(ids.add(UUID.fromString(row.getEventId()).toString()));
             assertTrue(e.get("occurredAt").asText().matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"));
-            assertEquals(Set.of("paymentId"),fields(e.get("data")));assertEquals(payment.getId(),e.get("data").get("paymentId").asText());
+            boolean method = switch (PaymentNotificationWriter.Event.valueOf(e.get("eventType").asText())) {
+                case PAYMENT_REQUEST_CREATED, PAYMENT_DUE_SOON, PAYMENT_OBLIGATION_OVERDUE, PAYMENT_CASH_RECEIPT_NEEDED -> false;
+                default -> true;
+            };
+            assertEquals(method ? Set.of("paymentId","paymentMethod") : Set.of("paymentId"),fields(e.get("data")));
+            assertEquals(payment.getId(),e.get("data").get("paymentId").asText());
             assertEquals(1,e.get("recipients").size());assertEquals("stored-payer",e.get("recipients").get(0).asText());
             assertEquals(payment.getId(),row.getPaymentId());assertEquals("test.payment.notifications",row.getTopic());
             assertNull(row.getSentAt());assertNotNull(row.getCreatedAt());assertFalse(row.getPayload().contains("PRIVATE_REASON"));
@@ -72,6 +78,7 @@ class PaymentNotificationWriterTest {
         assertEquals(3,capture.getAllValues().stream().map(PaymentNotificationOutbox::getEventId).distinct().count());
     }
     @Test void receiptEventsCarryReceiptIdNumberAndAmountButNoSensitiveFields() throws Exception {
+        payment.recordHandover(com.hs.payment.model.constant.PaymentMethod.CASH, java.time.Instant.now(), "PRIVATE_NOTE", "PRIVATE_PROOF");
         payment.setTotalAmount(new java.math.BigDecimal("1500000.00"));payment.setDueAt(java.time.Instant.parse("2026-12-01T00:00:00Z"));
         payment.setPayerBankAccountSnapshot("PAYER-BANK-9704");payment.setTransferReference("REF-SECRET");
         var receipt=new com.hs.payment.receipt.PaymentReceipt();receipt.setId("receipt-1");receipt.setReceiptNumber("HS-TT-20261128-ABC");
@@ -83,12 +90,15 @@ class PaymentNotificationWriterTest {
         var capture=org.mockito.ArgumentCaptor.forClass(PaymentNotificationOutbox.class);verify(outbox,times(4)).save(capture.capture());
         var rows=capture.getAllValues();
         for(int i=0;i<2;i++){var d=json.readTree(rows.get(i).getPayload()).get("data");
-            assertEquals(Set.of("paymentId","amount","receiptId","receiptNumber"),fields(d));
+            assertEquals(Set.of("paymentId","amount","paymentMethod","receiptId","receiptNumber"),fields(d));
+            assertEquals("CASH",d.get("paymentMethod").asText());
             assertEquals("receipt-1",d.get("receiptId").asText());assertEquals("HS-TT-20261128-ABC",d.get("receiptNumber").asText());
             assertEquals(1500000L,d.get("amount").asLong());assertEquals(payment.getId(),d.get("paymentId").asText());}
         var due=json.readTree(rows.get(2).getPayload()).get("data");
         assertEquals(Set.of("paymentId","amount","dueAt"),fields(due));assertEquals("2026-12-01T00:00:00.000Z",due.get("dueAt").asText());
-        assertEquals(Set.of("paymentId","amount"),fields(json.readTree(rows.get(3).getPayload()).get("data")));
+        var report=json.readTree(rows.get(3).getPayload()).get("data");
+        assertEquals(Set.of("paymentId","amount","paymentMethod"),fields(report));
+        assertEquals("CASH",report.get("paymentMethod").asText());
         for(var row:rows)for(var secret:List.of("PAYER-BANK-9704","REF-SECRET","PRIVATE_REASON"))assertFalse(row.getPayload().contains(secret));
     }
     @Test void invalidRecipientOrMissingPaymentIdentityCannotEnqueue(){

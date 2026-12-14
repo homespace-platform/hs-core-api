@@ -21,6 +21,7 @@ public class DisputeCase extends BaseEntity {
     @Column(name="subject_id",nullable=false,length=36,updatable=false) private String subjectId;
     @Column(name="active_key",unique=true,length=80) private String activeKey;
     @Column(length=36,updatable=false) private String rentalRequestId;
+    @Column(length=36,updatable=false) private String disputedPaymentId;
     @Column(length=36,updatable=false) private String contractId;
     @Column(nullable=false,length=36,updatable=false) private String payerId;
     @Column(nullable=false,length=36,updatable=false) private String payeeId;

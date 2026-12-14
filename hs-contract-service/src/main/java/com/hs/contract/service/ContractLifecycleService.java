@@ -180,7 +180,7 @@ public class ContractLifecycleService {
         requirePaidBills(c);
         DepositRecord deposit=deposit(c);
         if(!Set.of(DepositStatus.HELD,DepositStatus.SETTLEMENT_PENDING,DepositStatus.DISPUTED).contains(deposit.getStatus())) throw notAllowed();
-        MonthlyInvoice last=lastCostsBill(c);
+        MonthlyInvoice last=c.managementState().skips(months(c)-1) ? new MonthlyInvoice() : lastCostsBill(c);
         if(p.electricityFinal()!=null && !sameReading(p.electricityFinal(),last.getElectricityEnd())
                 || p.waterFinal()!=null && !sameReading(p.waterFinal(),last.getWaterEnd()))
             throw new AppException(ContractErrorCode.LIFECYCLE_INVALID,"Điện/nước bổ sung phải được phát hành và thanh toán trong mục Hóa đơn, không trừ vào cọc.");
@@ -496,12 +496,63 @@ public class ContractLifecycleService {
         return b.getStatus()==MonthlyInvoiceStatus.PAID && (b.getTotalAmount()!=null && b.getTotalAmount().signum()==0
             || b.getPaymentRequestId()!=null && paymentRepository.findById(b.getPaymentRequestId()).filter(p->p.getStatus()==PaymentStatus.CONFIRMED).isPresent());
     }
+    boolean metered(Contract c, String method) { return rate(c, method).signum() > 0; }
+
+    /** Called only under the lease lock, after the winner and complaint revision have been verified. */
+    void terminateByDecision(Contract c, LeaseManagement m) {
+        if (c.getStatus() != ContractStatus.ACTIVE || !time.today().isBefore(end(c))
+                || c.getAgreedEarlyEndExclusive() != null || terminationActive(c)
+                || complaintCases.existsByRentalRequestIdAndActiveKeyIsNotNull(c.getRentalRequestId())
+                || paymentRepository.findAllByContractIdAndType(c.getId(), PaymentType.DEPOSIT_ADJUSTMENT)
+                    .stream().anyMatch(p -> p.getStatus() != PaymentStatus.CONFIRMED && p.getStatus() != PaymentStatus.CANCELLED))
+            throw new AppException(ContractErrorCode.LIFECYCLE_NOT_ALLOWED,
+                    "Cần xử lý khiếu nại, điều chỉnh cọc hoặc thủ tục chấm dứt đang mở trước khi chấm dứt.");
+        var d = deposits.findByRentalRequestIdForUpdate(c.getRentalRequestId()).orElse(null);
+        boolean noDeposit = d == null && rental(c).getDepositAmount()!=null && rental(c).getDepositAmount().signum()==0;
+        if (!noDeposit && (d == null || d.getStatus() != DepositStatus.HELD || d.getHeldAmount() == null
+                || d.getHeldAmount().signum() < 0 || d.getRefundPaymentRequestId() != null))
+            throw new AppException(ContractErrorCode.LIFECYCLE_NOT_ALLOWED, "Cần kiểm tra sổ cọc trước khi chấm dứt.");
+        var held = noDeposit ? ZERO : d.getHeldAmount();
+        String reason = "Chấm dứt theo kết luận khiếu nại " + m.getWinnerComplaintId();
+        if ("LANDLORD".equals(m.getLeaseWinner()) && held.signum() > 0) {
+            d.setRetainedAmount(Objects.requireNonNullElse(d.getRetainedAmount(), ZERO).add(held));
+            d.setRetainedAt(time.now());
+            d.setRetainedReason(reason);
+            d.setHeldAmount(ZERO);
+            d.setRefundableAmount(ZERO);
+            d.setStatus(DepositStatus.RETAINED_BY_LANDLORD);
+        } else if ("TENANT".equals(m.getLeaseWinner()) && held.signum() > 0) {
+            var refund = payments.createContractSettlement(c.getId(), c.getRentalRequestId(), c.getListingId(),
+                    c.getLandlordId(), c.getTenantId(), held, time.now().plus(Duration.ofDays(15)), true, reason);
+            d.setRefundableAmount(held);
+            d.setRefundPaymentRequestId(refund.getId());
+            d.setStatus(DepositStatus.REFUND_DUE);
+            m.setDecisionRefundId(refund.getId());
+        }
+        if (d != null) deposits.save(d);
+        c.setStatus(ContractStatus.TERMINATED);
+        c.setTerminationCompletedAt(time.now());
+        c.setTerminationForcedAt(time.now());
+        for (var bill : invoices.findByContractIdOrderByPeriodIndexDesc(c.getId())) {
+            if (bill.getStatus() == MonthlyInvoiceStatus.DRAFT) bill.setStatus(MonthlyInvoiceStatus.CANCELLED);
+        }
+        cancelPendingRenewalsForClosedParent(c);
+        depositAgreements.terminateWithLease(c, reason);
+        terminationNotices.both(c, com.hs.contract.notification.TerminationNotificationWriter.Event.TERMINATION_ENDED);
+    }
+
+    void handoverByDecision(Contract c) {
+        listings.releaseRentedAfterTermination(c.getListingId(), c.getLandlordId());
+        parking.releaseReservationsForContract(c.getId());
+        terminationNotices.both(c, com.hs.contract.notification.TerminationNotificationWriter.Event.LEASE_RETURN_COMPLETED);
+    }
+
     private boolean allBillsPaid(Contract c) {
         List<MonthlyInvoice> list=invoices.findByContractIdOrderByPeriodIndexDesc(c.getId());
         var regular=list.stream().filter(b->!b.isFinalCostSupplement()).toList();
-        if(regular.size()!=months(c)) return false;
-        for(int n=0;n<months(c);n++) { int index=n; if(regular.stream().noneMatch(b->b.getPeriodIndex()==index)) return false; }
-        return list.stream().allMatch(b->paidBill(b) || b.getStatus()==MonthlyInvoiceStatus.ROLLED_OVER
+        if(regular.size()>months(c)) return false;
+        for(int n=0;n<months(c);n++) { int index=n; if(!c.managementState().skips(index) && regular.stream().noneMatch(b->b.getPeriodIndex()==index)) return false; }
+        return list.stream().allMatch(b->(!b.isFinalCostSupplement() && c.managementState().skips(b.getPeriodIndex()) && b.getStatus()==MonthlyInvoiceStatus.CANCELLED) || paidBill(b) || b.getStatus()==MonthlyInvoiceStatus.ROLLED_OVER
                 && b.getRolledToInvoiceId()!=null && list.stream().anyMatch(next->b.getRolledToInvoiceId().equals(next.getId()) && next.getPeriodIndex()>b.getPeriodIndex()));
     }
     private void requirePaidBills(Contract c) {

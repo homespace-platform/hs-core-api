@@ -48,6 +48,10 @@ public class ComplaintCaseService {
     private final ObjectMapper mapper;
     private final BillingTime time;
     @PersistenceContext private EntityManager em;
+    @org.springframework.beans.factory.annotation.Autowired private com.hs.contract.notification.TerminationNotificationWriter leaseNotices;
+    private static boolean favored(String outcome) {
+        return "LANDLORD_FAVORED".equals(outcome) || "TENANT_FAVORED".equals(outcome);
+    }
     @org.springframework.beans.factory.annotation.Autowired private com.hs.contract.notification.ComplaintNotificationWriter notifications;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private RentalWorkflowRecordRepository workflows;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.hs.contract.repository.WorkflowSigningDocumentRepository workflowDocuments;
@@ -72,7 +76,7 @@ public class ComplaintCaseService {
             d.setResponseDueFor(d.getStatus()==DisputeCaseStatus.ESCALATED?"ADMIN":other(d,event.actorId()));d.setRespondBy(deadline());
             finish(d,event.actorId(),role(d,event.actorId()),"SOURCE_DISPUTED",text(event.reason(),2000),metadata);return;
         }
-        register(r,c,event.actorId(),ComplaintCategory.DEPOSIT_SETTLEMENT,event.reason(),closureEvidence(close),false,close);
+        register(r,c,event.actorId(),ComplaintCategory.DEPOSIT_SETTLEMENT,event.reason(),closureEvidence(close),false,close,null);
     }
 
     @Transactional public ComplaintView open(String rentalId,String actor,ComplaintOpen request){
@@ -90,7 +94,17 @@ public class ComplaintCaseService {
             if(!"DISPUTED".equals(close.getStatus())||close.getAcceptedAt()!=null)throw forbidden("Hãy phản đối đúng phiên bản đề xuất quyết toán trước khi tiếp nhận hồ sơ.");
             evidence.addAll(closureEvidence(close));
         }
-        return view(register(r,root,actor,request.category(),reason,List.copyOf(evidence),request.urgent(),close),actor,false,true);
+        PaymentRequest disputed = null;
+        if (request.category() == ComplaintCategory.PAYMENT) {
+            if (request.paymentId() == null || request.paymentId().isBlank()) throw invalid("Chọn khoản thanh toán cần khiếu nại.");
+            disputed = em.find(PaymentRequest.class, request.paymentId(), LockModeType.PESSIMISTIC_WRITE);
+            var parties = Set.of(r.getOwnerId(), r.getRenterId());
+            if (disputed == null || !rentalId.equals(disputed.getRentalRequestId())
+                    || !parties.contains(disputed.getPayerId()) || !parties.contains(disputed.getPayeeId())
+                    || disputed.getPayerId().equals(disputed.getPayeeId())) throw missing();
+        } else if (request.paymentId() != null && !request.paymentId().isBlank()) throw invalid("Khoản tiền chỉ áp dụng cho khiếu nại thanh toán.");
+        var created = register(r,root,actor,request.category(),reason,List.copyOf(evidence),request.urgent(),close,disputed);
+        return view(created,actor,false,true);
     }
 
     /** Trusted bridge: rereads the reviewed aggregate, not uploader IDs or snapshots supplied by a client. */
@@ -125,7 +139,7 @@ public class ComplaintCaseService {
         var snapshot=new ComplaintWorkflowSource(source.getId(),source.getKind(),source.getRevision(),source.getContractId(),source.getSourceRevisionId(),source.getStatus(),source.getProposedBy(),source.getOwnerConfirmedAt(),source.getTenantConfirmedAt(),time.now(),proposal,List.copyOf(history),List.copyOf(evidence),calculation,WorkflowDocumentService.hash(source),List.copyOf(pdfs));
         var active=cases.findByActiveKey(key(rentalId,category));DisputeCase d;
         if(active.isPresent())d=lockCase(active.get().getId(),null);
-        else d=register(r,root,actor,category,text(reason,1000),List.copyOf(evidence),false,null);
+        else d=register(r,root,actor,category,text(reason,1000),List.copyOf(evidence),false,null,null);
         party(d,actor);
         var metadata=new LinkedHashMap<String,Object>();metadata.put("workflowSource",snapshot);metadata.put("evidenceIds",List.copyOf(evidence));
         d.setRevision(d.getRevision()+1);cases.saveAndFlush(d);
@@ -142,7 +156,7 @@ public class ComplaintCaseService {
         }}catch(Exception e){throw new IllegalStateException("Cannot read complaint source audit",e);}return List.copyOf(result);
     }
 
-    private DisputeCase register(RentalRequest r,Contract contract,String actor,ComplaintCategory category,String reason,List<String> evidence,boolean urgent,ContractClosure close){
+    private DisputeCase register(RentalRequest r,Contract contract,String actor,ComplaintCategory category,String reason,List<String> evidence,boolean urgent,ContractClosure close,PaymentRequest disputed){
         if(r.getOwnerId().equals(r.getRenterId())||contract!=null&&(!r.getOwnerId().equals(contract.getLandlordId())||!r.getRenterId().equals(contract.getTenantId())))throw forbidden("Hai bên của hồ sơ nguồn không khớp.");
         var d=DisputeCase.builder().subjectType("RENTAL").subjectId(r.getId()).rentalRequestId(r.getId())
             .contractId(contract==null?null:contract.getId()).payerId(r.getRenterId()).payeeId(r.getOwnerId())
@@ -150,7 +164,8 @@ public class ComplaintCaseService {
             .status(urgent?DisputeCaseStatus.ESCALATED:DisputeCaseStatus.OPEN).complaintCategory(category.name())
             .complaintStage(urgent?"WAITING_ADMIN":"WAITING_RESPONSE").respondBy(deadline()).responseDueFor(urgent?"ADMIN":other(r,actor))
             .escalatedAt(urgent?time.now():null).sourceVersion(close==null?null:(long)close.getProposalVersion())
-            .amountSnapshot(BigDecimal.ZERO).currency("VND").initialEvidenceSnapshot(json(evidence)).revision(1).complaintRoundOpenedBy(actor).complaintRoundStartRevision(1L).build();
+            .disputedPaymentId(disputed==null ? null : disputed.getId())
+            .amountSnapshot(disputed==null ? BigDecimal.ZERO : disputed.getTotalAmount()).currency("VND").initialEvidenceSnapshot(json(evidence)).revision(1).complaintRoundOpenedBy(actor).complaintRoundStartRevision(1L).build();
         cases.saveAndFlush(d);audit(d,actor,role(d,actor),"OPENED",d.getReason(),null,Map.of("urgent",urgent,"evidenceIds",evidence));
         notifications.changed(d,actor,role(d,actor),"OPENED",Map.of());return d;
     }
@@ -193,6 +208,7 @@ public class ComplaintCaseService {
             case "CLOSE" -> {bilateral(d);resolve(d,actor,reason,"CLOSED");}
             case "WITHDRAW" -> {bilateral(d);if(!actor.equals(roundOpener(d)))throw forbidden("Chỉ người mở lượt khiếu nại này được rút trước khi chuyển admin.");resolve(d,actor,reason,"WITHDRAWN");}
             case "REOPEN" -> {
+                if (favored(d.getComplaintOutcome())) throw forbidden("Hồ sơ đã có phán quyết cuối cùng.");
                 if(d.getStatus()!=DisputeCaseStatus.RESOLVED)throw forbidden("Hồ sơ còn đang mở.");
                 if(reviews>=ADMIN_REVIEW_LIMIT)throw forbidden("Kết luận lần hai đã kết thúc hồ sơ; không thể mở lại.");
                 if(cases.findByActiveKey(key(d)).isPresent())throw forbidden("Đã có một hồ sơ đang mở cùng vấn đề.");
@@ -206,6 +222,66 @@ public class ComplaintCaseService {
             default -> throw invalid("Thao tác khiếu nại không được hỗ trợ.");
         }
         finish(d,actor,role(d,actor),action,reason,metadata);return view(d,actor,false,true);
+    }
+
+    @Value("${rental.refund-auto-confirm-hours:72}") private int refundHours=72;
+    public record Attention(String kind, String reference, String rentalId, String contractId, Instant deadline) {}
+
+    /** Read-only escalation. Never infer a signature, refund or settlement from an elapsed deadline. */
+    @Transactional(readOnly=true)
+    public List<Attention> attention(String actor, int page) {
+        admin(actor,Permissions.COMPLAINT_VIEW);
+        var rows = em.createNativeQuery("""
+            select kind, reference, rental_id, lease_id, deadline from (
+                select 'COMPLAINT' as kind, id as reference, rental_request_id as rental_id, contract_id as lease_id,
+                       coalesce(respond_by,case when complaint_stage='FOLLOW_UP' then updated_at end) as deadline from dispute_cases where active_key is not null and subject_type='RENTAL'
+                union all
+                select 'MANAGEMENT', id, rental_request_id, id, management_respond_by from contracts
+                  where management_request is not null and status='ACTIVE'
+                union all
+                select 'SIGNATURE', id, rental_request_id, id, coalesce(tenant_signing_due_at,paid_at + interval '48 hours')
+                  from contracts where status in ('TENANT_SIGNATURE_PENDING','LANDLORD_SIGNATURE_PENDING','PENDING_REVIEW','DRAFT')
+                union all
+                select 'HANDOVER', id, rental_request_id, id, winner_choice_at + interval '48 hours' from contracts
+                  where winner_choice='TERMINATE' and decision_handover_at is null
+                union all
+                select 'DRAFT', b.id,c.rental_request_id,c.id, cast(b.period_end_exclusive as timestamp) at time zone 'Asia/Ho_Chi_Minh'
+                  from monthly_invoices b join contracts c on c.id=b.contract_id
+                  where b.status='DRAFT' and c.status in ('ACTIVE','EXPIRED')
+                union all
+                select 'TERMINATION', id,rental_request_id,id,termination_proposed_at + interval '24 hours'
+                  from contracts where status='ACTIVE' and termination_proposed_at is not null
+                    and termination_declined_at is null and termination_cancelled_at is null and termination_completed_at is null
+                union all
+                select 'SETTLEMENT', s.contract_id, c.rental_request_id, c.id, s.respond_by
+                  from contract_closures s join contracts c on c.id=s.contract_id where s.status in ('PROPOSED','DISPUTED')
+                union all
+                select kind, id, rental_request_id, contract_id, respond_by from rental_workflow_records
+                  where status in ('PROPOSED','APPROVED','REVIEW_REQUESTED')
+                union all
+                select case when p.status='TRANSFER_REPORTED' then 'RECEIPT' else 'PAYMENT' end, p.id, p.rental_request_id, p.contract_id,
+                       case when p.status='TRANSFER_REPORTED' and p.type in ('DEPOSIT_REFUND','INITIAL_PAYMENT_REFUND')
+                            then p.payer_reported_at + :refundHours * interval '1 hour'
+                            when p.status='TRANSFER_REPORTED' then coalesce(p.confirmation_due_at,p.payer_reported_at + interval '24 hours')
+                            else p.due_at end
+                  from payment_requests p left join contracts c on c.id=p.contract_id
+                  where p.status in ('TRANSFER_REPORTED','REJECTED','OVERDUE','AWAITING_TRANSFER')
+                    and p.rental_request_id is not null and p.active=true
+                    and (p.status='TRANSFER_REPORTED' or p.type<>'MONTHLY_RENT'
+                      or c.pause_from is null or c.pause_from>:today or c.resume_from<=:today)
+            ) waiting where deadline <= :cutoff order by deadline, kind, reference
+            """, Object[].class)
+            .setParameter("refundHours", refundHours)
+            .setParameter("today",time.today()).setParameter("cutoff",time.now().minus(Duration.ofHours(48)))
+            .setFirstResult((page-1)*25).setMaxResults(26).getResultList();
+        List<Attention> result = new ArrayList<>();
+        for (Object obj : rows) {
+            Object[] row = (Object[])obj;
+            Instant deadline = row[4] instanceof Instant i ? i : row[4] instanceof OffsetDateTime t
+                    ? t.toInstant() : ((java.sql.Timestamp)row[4]).toInstant();
+            result.add(new Attention((String)row[0], (String)row[1], (String)row[2], (String)row[3], deadline));
+        }
+        return result;
     }
 
     @Transactional(readOnly=true) public PageResponse<ComplaintView> adminList(String actor,DisputeCaseStatus status,ComplaintCategory category,Boolean overdue,int page,int size){
@@ -222,8 +298,9 @@ public class ComplaintCaseService {
     @Transactional public ComplaintView adminGet(String id,String actor){admin(actor,Permissions.COMPLAINT_VIEW);var before=complaint(id);lockSource(before.getRentalRequestId(),before.getContractId());var d=lockCase(id,null);return view(d,actor,true,true);}
     @Transactional public ComplaintView adminAct(String id,String actor,String action,ComplaintAction p){
         if(p==null)throw invalid("Thiếu nội dung thao tác.");
-        if(p.settlement()!=null||p.outcome()!=null&&!"RECORD_FINDING".equals(p.outcome()))throw invalid("Khiếu nại chỉ trao đổi và ghi kết luận; không sửa hợp đồng hoặc quyết toán.");
-        admin(actor,Permissions.COMPLAINT_RESOLVE);var before=complaint(id);lockSource(before.getRentalRequestId(),before.getContractId());var d=lockCase(id,p);
+        if (p.settlement()!=null || p.outcome()!=null && !"RECORD_FINDING".equals(p.outcome())
+                && !("DECIDE".equals(action) && favored(p.outcome()))) throw invalid("Kết luận không hợp lệ.");
+        admin(actor,Permissions.COMPLAINT_RESOLVE);var before=complaint(id);var root=lockSource(before.getRentalRequestId(),before.getContractId());var d=lockCase(id,p);
         if(actor.equals(d.getPayerId())||actor.equals(d.getPayeeId()))throw forbidden("Admin không tự phân xử vụ việc của mình.");
         if(d.getStatus()!=DisputeCaseStatus.ESCALATED)throw forbidden("Chỉ tiếp nhận hồ sơ đã chuyển HomeSpace.");
         int reviews=adminReviewCount(events.findByCaseIdOrderByRevisionAsc(d.getId()));
@@ -245,9 +322,29 @@ public class ComplaintCaseService {
                 case "COMMENT" -> { /* Reply without changing the pending information request. */ }
                 case "DECIDE" -> {
                     if(!canConclude(d))throw forbidden("Đợi bên được yêu cầu bổ sung phản hồi hoặc hết hạn trước khi kết luận.");
-                    d.setComplaintOutcome("RECORD_FINDING");d.setComplaintDecision(reason);
-                    metadata.put("outcome","RECORD_FINDING");metadata.put("adminReview",reviews+1);
-                    if(reviews+1>=ADMIN_REVIEW_LIMIT)resolve(d,actor,reason,"CLOSED");
+                    boolean finalDecision = favored(p.outcome());
+                    if (finalDecision) {
+                        if (root == null || root.getStatus() != com.hs.contract.model.constant.ContractStatus.ACTIVE
+                                || !root.getLandlordId().equals(d.getPayeeId()) || !root.getTenantId().equals(d.getPayerId()))
+                            throw invalid("Chỉ trao quyền chấm dứt trên hợp đồng thuê đang hiệu lực.");
+                        // em.refresh in lockSource leaves the loaded snapshot sharing the embedded object, so an in-place edit is never written: store a fresh copy.
+                        var m = new com.hs.contract.model.LeaseManagement();
+                        org.springframework.beans.BeanUtils.copyProperties(root.managementState(), m);
+                        root.setManagement(m);
+                        LeaseManagementService.continueIfExpired(root, cases, time.now(), leaseNotices);
+                        if (m.getLeaseWinner() != null && m.getWinnerChoice() == null)
+                            throw invalid("Bên thắng vụ trước chưa chọn phương án. Có thể ghi nhận kết luận thông thường.");
+                        m.setWinnerComplaintId(d.getId());
+                        m.setLeaseWinner("LANDLORD_FAVORED".equals(p.outcome()) ? "LANDLORD" : "TENANT");
+                        m.setWinnerChoice(null);
+                        m.setWinnerChoiceAt(null);
+                        m.record("DECIDE " + d.getId() + " " + m.getLeaseWinner(), actor, time.now());
+                        root.setManagement(m);
+                        leaseNotices.both(root, com.hs.contract.notification.TerminationNotificationWriter.Event.LEASE_DECISION_READY);
+                    }
+                    d.setComplaintOutcome(finalDecision ? p.outcome() : "RECORD_FINDING");d.setComplaintDecision(reason);
+                    metadata.put("outcome",d.getComplaintOutcome());metadata.put("adminReview",reviews+1);
+                    if(finalDecision || reviews+1>=ADMIN_REVIEW_LIMIT)resolve(d,actor,reason,"CLOSED");
                     else {d.setStatus(DisputeCaseStatus.OPEN);d.setComplaintStage("FOLLOW_UP");d.setAssignedTo(null);d.setRespondBy(null);d.setResponseDueFor(null);clearProposal(d);}
                 }
                 default -> throw invalid("Thao tác quản trị không được hỗ trợ.");
@@ -288,7 +385,7 @@ public class ComplaintCaseService {
         var history=events.findByCaseIdOrderByRevisionAsc(d.getId());
         int reviews=adminReviewCount(history);
         var allowed=new ArrayList<String>();
-        if(d.getStatus()==DisputeCaseStatus.RESOLVED){if(!administrator&&reviews<ADMIN_REVIEW_LIMIT)allowed.add("REOPEN");}
+        if(d.getStatus()==DisputeCaseStatus.RESOLVED){if(!administrator&&reviews<ADMIN_REVIEW_LIMIT&&!favored(d.getComplaintOutcome()))allowed.add("REOPEN");}
         else if(reviews<ADMIN_REVIEW_LIMIT){
             if(administrator){if(d.getStatus()==DisputeCaseStatus.ESCALATED&&!actor.equals(d.getPayerId())&&!actor.equals(d.getPayeeId())){
                 if(!actor.equals(d.getAssignedTo()))allowed.add("CLAIM");
@@ -300,7 +397,7 @@ public class ComplaintCaseService {
         }
         return new ComplaintView(d.getId(),d.getRentalRequestId(),d.getContractId(),d.getPayerId(),d.getPayeeId(),category(d),d.getReason(),d.getOpenedBy(),d.getOpenedAt(),d.getStatus(),d.getComplaintStage(),d.getRevision(),d.getRespondBy(),d.getResponseDueFor(),overdue(d),d.getAssignedTo(),d.getComplaintOutcome(),d.getComplaintDecision(),d.getProposedBy(),d.getProposalReason(),d.getSourceVersion(),d.getTenantCompletedAt()!=null,d.getLandlordCompletedAt()!=null,allowed,
             (details?history:List.<DisputeCaseEvent>of()).stream().map(e->new DisputeCaseView.Event(e.getRevision(),e.getAction(),e.getActorId(),e.getActorRole(),e.getReason(),e.getEvidenceStorageId(),e.getMetadataJson(),e.getOccurredAt())).toList(),details?attachedEvidence(d,history):List.of(),
-            details&&category(d)==ComplaintCategory.DEPOSIT_SETTLEMENT&&d.getContractId()!=null?closures.findById(d.getContractId()).map(c->new ComplaintView.Settlement(c.getProposalVersion(),c.getStatus(),c.getOtherDeduction(),c.getRefundAmount(),c.getBalanceAmount(),c.getNote(),c.getComplaintOwnerApprovedAt()!=null,c.getAcceptedAt()!=null)).orElse(null):null,d.getResolutionReason(),details?workflowSources(history):List.of(),reviews,ADMIN_REVIEW_LIMIT,d.getStatus()==DisputeCaseStatus.RESOLVED&&reviews>=ADMIN_REVIEW_LIMIT);
+            details&&category(d)==ComplaintCategory.DEPOSIT_SETTLEMENT&&d.getContractId()!=null?closures.findById(d.getContractId()).map(c->new ComplaintView.Settlement(c.getProposalVersion(),c.getStatus(),c.getOtherDeduction(),c.getRefundAmount(),c.getBalanceAmount(),c.getNote(),c.getComplaintOwnerApprovedAt()!=null,c.getAcceptedAt()!=null)).orElse(null):null,d.getResolutionReason(),details?workflowSources(history):List.of(),reviews,ADMIN_REVIEW_LIMIT,d.getStatus()==DisputeCaseStatus.RESOLVED&&(reviews>=ADMIN_REVIEW_LIMIT||favored(d.getComplaintOutcome())),d.getDisputedPaymentId());
     }
     public List<String> attachedEvidence(DisputeCase d,List<DisputeCaseEvent> history){
         return ComplaintEvidenceSnapshot.ids(mapper,d,history);

@@ -35,10 +35,10 @@ public final class DepositFieldCatalog {
         add("depositPayment.rentComponentAmountNumber","Phần tiền thuê","Phần RENT, 0 hợp lệ","0 VNĐ");
         add("depositPayment.confirmedAmountNumber","Phần cọc thực nhận","Chỉ phần DEPOSIT của payment đã xác nhận","4.000.000 VNĐ");
         add("depositPayment.confirmedAmountWords","Cọc thực nhận bằng chữ","Sinh từ cùng phần cọc","Bốn triệu đồng chẵn");
-        add("depositPayment.payerReportedAt","Báo chuyển lúc","Khai báo của người trả, không phải xác nhận ngân hàng","24/10/2026 08:15:00");
+        add("depositPayment.payerReportedAt","Báo thanh toán lúc","Khai báo của người trả nếu có","24/10/2026 08:15:00");
         add("depositPayment.payeeConfirmedAt","Chủ nhà xác nhận lúc","Mốc xác nhận đã nhận đủ","24/10/2026 08:20:00");
         add("depositPayment.confirmedAt","Hoàn tất xác nhận lúc","Thời điểm ghi nhận payment CONFIRMED","24/10/2026 08:20:00");
-        add("depositPayment.transferReference","Nội dung chuyển khoản","Mã payment chứa cọc, có thể là khoản gộp","HSDEMO123");
+        add("depositPayment.transferReference","Tham chiếu thanh toán","Mã nội dung chuyển khoản hoặc tiền mặt","HSDEMO123");
         add("#depositOptionalInfoTable","Thông tin bổ sung","Bảng Thông tin bổ sung | Giá trị ghi nhận; chỉ in dữ liệu có thật","[Bảng thông tin bổ sung]");
     }
     private void add(String key,String label,String description,String example) {

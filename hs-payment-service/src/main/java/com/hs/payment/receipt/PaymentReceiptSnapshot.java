@@ -22,7 +22,23 @@ public record PaymentReceiptSnapshot(
     Party payer,
     Party payee,
     Context context,
-    List<Line> lines) {
+    List<Line> lines,
+    PaymentMethod paymentMethod,
+    Instant handedAt) {
+  public PaymentReceiptSnapshot {
+    if (paymentMethod == null) paymentMethod = PaymentMethod.BANK_TRANSFER;
+  }
+
+  /** Version-one snapshots predate cash. */
+  public PaymentReceiptSnapshot(int schemaVersion, String receiptNumber, String paymentId, String rentalId,
+      PaymentType paymentType, PaymentDirection direction, BigDecimal total, String currency,
+      Instant confirmedAt, Instant reportedAt, String transferReference, String bankTransactionReference,
+      Party payer, Party payee, Context context, List<Line> lines) {
+    this(schemaVersion, receiptNumber, paymentId, rentalId, paymentType, direction, total, currency,
+        confirmedAt, reportedAt, transferReference, bankTransactionReference, payer, payee,
+        context, lines, PaymentMethod.BANK_TRANSFER, null);
+  }
+
   public record Party(String userId, String name, BankAccountSnapshotDto bank) {}
 
   public record Line(

@@ -18,12 +18,29 @@ class PaymentDueReminderSchedulerTest {
     final PaymentRequestRepository payments=mock(PaymentRequestRepository.class);
     final PaymentNotificationWriter notices=mock(PaymentNotificationWriter.class);
     final BillingTime time=mock(BillingTime.class);
-    final PaymentDueReminderScheduler scheduler=new PaymentDueReminderScheduler(payments,notices,time,mock(org.springframework.transaction.PlatformTransactionManager.class));
+    final com.hs.payment.repository.DisputeCaseRepository cases=mock(com.hs.payment.repository.DisputeCaseRepository.class);
+    final PaymentDueReminderScheduler scheduler=new PaymentDueReminderScheduler(payments,notices,time,mock(org.springframework.transaction.PlatformTransactionManager.class),cases);
     final Instant realNow=Instant.parse("2026-11-17T05:00:00Z"),billingNow=Instant.parse("2026-12-17T05:00:00Z");
     PaymentRequest payment(PaymentType type,PaymentStatus status) {
         var p=PaymentRequest.builder().id("payment").payerId("payer").payeeId("payee").type(type).status(status).totalAmount(BigDecimal.TEN)
             .dueAt((type==PaymentType.UTILITY?realNow:billingNow).plus(Duration.ofHours(2))).build();
         when(payments.findByIdForUpdate("payment")).thenReturn(Optional.of(p));return p;
+    }
+    @Test void disputedPaymentsDoNotSendReminders() {
+        var p=payment(PaymentType.DEPOSIT_ADJUSTMENT,PaymentStatus.AWAITING_TRANSFER);
+        when(cases.existsBlockingPayment(null,"payment")).thenReturn(true);
+        scheduler.remindLocked("payment",realNow,billingNow);
+        verifyNoInteractions(notices);
+        assertNull(p.getReminderForDueAt());
+    }
+    @Test void pausedContractsKeepBalancesAndDoNotSendReminders() {
+        var p=payment(PaymentType.DEPOSIT_ADJUSTMENT,PaymentStatus.AWAITING_TRANSFER);
+        p.setContractId("lease");
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler,"reminderPolicy",(PaymentReminderPolicy)"lease"::equals);
+        scheduler.remindLocked("payment",realNow,billingNow);
+        verifyNoInteractions(notices);
+        verify(payments,never()).save(any());
+        assertNull(p.getReminderForDueAt());
     }
     @Test void dueObligationNotifiesOnlyPayerOnceWithoutChangingFinancialState() {
         var p=payment(PaymentType.DEPOSIT_ADJUSTMENT,PaymentStatus.AWAITING_TRANSFER);

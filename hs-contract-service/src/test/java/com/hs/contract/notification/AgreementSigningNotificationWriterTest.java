@@ -172,13 +172,15 @@ class AgreementSigningNotificationWriterTest {
         writer.fullySigned(lease);
         writer.needsReview(SignatureRequest.builder().id(UUID.randomUUID().toString())
                 .signerRole(SignerRole.TENANT).signerUserId("tenant").build(), lease);
-        writer.reviewReady(contract(UUID.randomUUID().toString(), null, "DEPOSIT"));
+        var deposit = contract(UUID.randomUUID().toString(), null, "DEPOSIT");
+        writer.reviewReady(deposit);
+        writer.fullySigned(deposit);
         writer.reviewReady(contract(UUID.randomUUID().toString(), "root", "AMENDMENT"));
         writer.reviewReady(contract(UUID.randomUUID().toString(), "root", null));
         writer.reviewReady(workflow(UUID.randomUUID().toString(), "EARLY_EXIT"));
         for (var child : List.of(contract(UUID.randomUUID().toString(), "root", "AMENDMENT"),
                 contract(UUID.randomUUID().toString(), "root", null))) writer.signingTurn(child);
-        assertEquals(11, rows.size());
+        assertEquals(13, rows.size());
         String output = System.getenv("HS_AGREEMENT_FIXTURE_OUT");
         if (output != null && !output.isBlank())
             Files.write(Path.of(output), rows.stream().map(ContractNotificationOutbox::getPayload).toList());

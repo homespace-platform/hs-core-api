@@ -68,6 +68,8 @@ public class PaymentReceiptPdfRenderer {
     }
     context.setVariable("confirmed", stamp(s.confirmedAt()));
     context.setVariable("reported", stamp(s.reportedAt()));
+    context.setVariable("cash", s.paymentMethod() == com.hs.payment.model.constant.PaymentMethod.CASH);
+    context.setVariable("handed", stamp(s.handedAt()));
     context.setVariable(
         "rows",
         s.lines().stream()

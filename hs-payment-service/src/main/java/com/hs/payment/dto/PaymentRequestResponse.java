@@ -1,6 +1,7 @@
 package com.hs.payment.dto;
 
 import com.hs.payment.model.constant.PaymentDirection;
+import com.hs.payment.model.constant.PaymentMethod;
 import com.hs.payment.model.constant.PaymentStatus;
 import com.hs.payment.model.constant.PaymentType;
 import lombok.Builder;
@@ -21,6 +22,12 @@ public record PaymentRequestResponse(
         PaymentType type,
         PaymentDirection direction,
         PaymentStatus status,
+        PaymentMethod paymentMethod,
+        boolean paymentBlocked,
+        boolean canReportCash,
+        boolean canConfirmDirect,
+        Instant handedAt,
+        String note,
         String currency,
         BigDecimal totalAmount,
         String transferReference,

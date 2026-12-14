@@ -5,6 +5,7 @@ import com.hs.common.document.InternalDocumentError;
 import com.hs.common.document.InternalDocumentFile;
 import com.hs.contract.blockchain.api.ContractDocumentIntegrityService;
 import com.hs.contract.deposit.DepositAgreementService;
+import com.hs.contract.deposit.DepositFieldCatalog;
 import com.hs.contract.model.Contract;
 import com.hs.contract.model.ContractDocument;
 import com.hs.contract.model.constant.ContractDocumentType;
@@ -13,15 +14,16 @@ import com.hs.contract.model.constant.DocumentGenerationStatus;
 import com.hs.contract.model.constant.DocumentPurpose;
 import com.hs.contract.repository.ContractDocumentRepository;
 import com.hs.contract.repository.ContractRepository;
+import com.hs.listing.repository.RentalRequestRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Stream;
+import java.util.Objects;
 
 /**
- * Notification-only: the signed lease PDF plus the signed deposit agreement PDF of the same rental, each verified
+ * Notification-only: the signed deposit PDF alone, or the lease and its required deposit PDF, each verified
  * with the same integrity check as the user-facing download. Deliberately not transactional: the integrity check
  * persists its own result.
  */
@@ -34,24 +36,61 @@ public class LeaseBundleDocumentService {
     private final ContractDocumentRepository documents;
     private final DepositAgreementService depositAgreements;
     private final ContractDocumentIntegrityService integrity;
+    private final RentalRequestRepository rentals;
 
-    public List<InternalDocumentFile> bundle(String leaseId, String recipientId) {
-        Contract lease = contracts.findById(leaseId).orElseThrow(InternalDocumentError.NOT_FOUND::exception);
-        if (lease.getParentContractId() != null || DepositAgreementService.isDeposit(lease)) {
-            throw InternalDocumentError.NOT_FOUND.exception();
-        }
-        if (recipientId == null || !recipientId.equals(lease.getLandlordId()) && !recipientId.equals(lease.getTenantId())) {
-            throw InternalDocumentError.RECIPIENT_FORBIDDEN.exception();
-        }
-        if (lease.getSignedAt() == null) throw InternalDocumentError.NOT_READY.exception();
-        // Lease signing requires the deposit agreement to be signed or exempt, so an unsigned/absent one means no deposit.
-        Contract deposit = depositAgreements.find(lease.getRentalRequestId())
-                .filter(d -> d.getStatus() == ContractStatus.ACTIVE && d.getSignedAt() != null).orElse(null);
-        return Stream.of(file(lease, "hop-dong-thue.pdf", recipientId), deposit == null ? null : file(deposit, "hop-dong-coc.pdf", recipientId))
-                .filter(java.util.Objects::nonNull).toList();
+    public InternalDocumentFile deposit(String agreementId, String recipientId) {
+        Contract deposit = signedRoot(agreementId, recipientId, DepositFieldCatalog.KIND);
+        Contract linked = linkedDeposit(deposit);
+        if (linked == null || !agreementId.equals(linked.getId())) throw InternalDocumentError.NOT_FOUND.exception();
+        return file(deposit, recipientId);
     }
 
-    private InternalDocumentFile file(Contract contract, String name, String recipientId) {
+    public List<InternalDocumentFile> bundle(String leaseId, String recipientId) {
+        Contract lease = signedRoot(leaseId, recipientId, null);
+        Contract deposit = linkedDeposit(lease);
+        InternalDocumentFile leasePdf = file(lease, recipientId);
+        return deposit == null ? List.of(leasePdf) : List.of(leasePdf, file(deposit, recipientId));
+    }
+
+    private Contract signedRoot(String id, String recipientId, String kind) {
+        Contract root = contracts.findById(id).orElseThrow(InternalDocumentError.NOT_FOUND::exception);
+        if (root.getParentContractId() != null || !Objects.equals(root.getAgreementKind(), kind)
+                || root.getRentalRequestId() == null || root.getRentalRequestId().isBlank()) {
+            throw InternalDocumentError.NOT_FOUND.exception();
+        }
+        if (recipientId == null || recipientId.isBlank()
+                || !recipientId.equals(root.getLandlordId()) && !recipientId.equals(root.getTenantId())) {
+            throw InternalDocumentError.RECIPIENT_FORBIDDEN.exception();
+        }
+        requireSigned(root);
+        return root;
+    }
+
+    private Contract linkedDeposit(Contract root) {
+        var rental = rentals.findById(root.getRentalRequestId()).orElseThrow(InternalDocumentError.NOT_FOUND::exception);
+        if (!Objects.equals(root.getLandlordId(), rental.getOwnerId()) || !Objects.equals(root.getTenantId(), rental.getRenterId()))
+            throw InternalDocumentError.RECIPIENT_FORBIDDEN.exception();
+        if (DepositAgreementService.isExempt(rental)) return null;
+        Contract deposit = depositAgreements.find(rental.getId()).orElseThrow(InternalDocumentError.NOT_READY::exception);
+        if (!DepositAgreementService.isDeposit(deposit) || deposit.getParentContractId() != null
+                || !rental.getId().equals(deposit.getRentalRequestId())
+                || !Objects.equals(rental.getOwnerId(), deposit.getLandlordId())
+                || !Objects.equals(rental.getRenterId(), deposit.getTenantId())) {
+            throw InternalDocumentError.INTEGRITY_FAILED.exception();
+        }
+        requireSigned(deposit);
+        return deposit;
+    }
+
+    private static void requireSigned(Contract contract) {
+        // Delayed email delivery can happen after a signed agreement has ended.
+        var status = contract.getStatus();
+        if (contract.getSignedAt() == null || status != ContractStatus.ACTIVE && status != ContractStatus.EXPIRED
+                && status != ContractStatus.CLOSED && status != ContractStatus.TERMINATED)
+            throw InternalDocumentError.NOT_READY.exception();
+    }
+
+    private InternalDocumentFile file(Contract contract, String recipientId) {
         ContractDocument document = contract.getCurrentRevisionId() == null ? null
                 : documents.findByContractIdAndRevisionId(contract.getId(), contract.getCurrentRevisionId()).stream()
                 .filter(d -> d.getPurpose() == DocumentPurpose.SIGNED_FINAL && d.getDocumentType() == ContractDocumentType.PDF
@@ -61,7 +100,10 @@ public class LeaseBundleDocumentService {
                 .orElse(null);
         if (document == null) throw InternalDocumentError.NOT_READY.exception();
         try {
-            return new InternalDocumentFile(name, integrity.contentForParty(document.getId(), recipientId).bytes());
+            var pdf = integrity.contentForParty(document.getId(), recipientId);
+            String name = pdf.fileName() == null || pdf.fileName().isBlank()
+                    ? contract.getContractNumber() + ".pdf" : pdf.fileName();
+            return new InternalDocumentFile(name, pdf.bytes());
         } catch (AppException failure) {
             if (failure.getCode() == INTEGRITY_MISMATCH || failure.getCode() == CONTENT_MISSING) throw InternalDocumentError.INTEGRITY_FAILED.exception();
             // Provider/chain outage (6084) or forbidden: transient outage is retried by the caller, never sent unverified.

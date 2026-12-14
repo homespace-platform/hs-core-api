@@ -53,11 +53,24 @@ class DocumentInternalControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.result.files[0].fileName").value("o.pdf"));
     }
 
+    @Test void depositAgreementReturnsOnlyItsSignedPdf() throws Exception {
+        String deposit = "DC-20261214-F123ABCD_da_ky_hai_ben.pdf";
+        when(leases.deposit("dep", "landlord")).thenReturn(file(deposit));
+        mvc.perform(get("/internal/documents/deposit-agreements/dep").param("recipientId", "landlord"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.result.files.length()").value(1))
+                .andExpect(jsonPath("$.result.files[0].fileName").value(deposit))
+                .andExpect(jsonPath("$.result.files[0].contentBase64").value(Base64.getEncoder().encodeToString(PDF)));
+    }
+
     @Test void leaseBundleReturnsLeaseAndDeposit() throws Exception {
-        when(leases.bundle("lease", "tenant")).thenReturn(List.of(file("hop-dong-thue.pdf"), file("hop-dong-coc.pdf")));
+        String lease = "HD-20261214-A1B2C3_da_ky_hai_ben.pdf";
+        String deposit = "DC-20261214-F123ABCD_da_ky_hai_ben.pdf";
+        when(leases.bundle("lease", "tenant")).thenReturn(List.of(file(lease), file(deposit)));
         mvc.perform(get("/internal/documents/lease-bundles/lease").param("recipientId", "tenant"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.result.files.length()").value(2))
-                .andExpect(jsonPath("$.result.files[1].fileName").value("hop-dong-coc.pdf"));
+                .andExpect(jsonPath("$.result.files[0].fileName").value(lease))
+                .andExpect(jsonPath("$.result.files[1].fileName").value(deposit));
     }
 
     @Test void notReadyIs409() throws Exception {

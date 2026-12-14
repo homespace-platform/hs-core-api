@@ -168,6 +168,22 @@ class StorageServiceImplTest {
     }
 
     @Test
+    void paymentProofAllowsPrivateMp4WithMatchingSignatureOnly() {
+        byte[] mp4 = java.nio.ByteBuffer.allocate(20).putInt(20)
+                .put("ftypmp42".getBytes(StandardCharsets.US_ASCII)).putInt(0)
+                .put("isom".getBytes(StandardCharsets.US_ASCII)).array();
+        when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
+        var proof = storageService.uploadDirect(mp4, "proof.mp4", "video/mp4",
+                StoragePurpose.PAYMENT_PROOF, "PAYMENT_REQUEST", "pr", StorageVisibility.PRIVATE);
+        assertEquals("video/mp4", proof.contentType());
+        assertEquals(StorageVisibility.PRIVATE, proof.visibility());
+        assertThrows(AppException.class, () -> storageService.uploadDirect(mp4, "proof.jpg", "image/jpeg",
+                StoragePurpose.PAYMENT_PROOF, "PAYMENT_REQUEST", "pr", StorageVisibility.PRIVATE));
+        assertThrows(AppException.class, () -> storageService.uploadDirect("%PDF-not-a-video".getBytes(StandardCharsets.US_ASCII),
+                "proof.mp4", "video/mp4", StoragePurpose.PAYMENT_PROOF, "PAYMENT_REQUEST", "pr", StorageVisibility.PRIVATE));
+    }
+
+    @Test
     void uploadDirect_validJpegProof_success() {
         byte[] validJpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10};
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));

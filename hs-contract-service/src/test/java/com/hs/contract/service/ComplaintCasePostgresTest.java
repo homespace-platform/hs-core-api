@@ -57,7 +57,7 @@ import static org.mockito.ArgumentMatchers.*;
 @DataJpaTest(showSql=false) @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties={"spring.datasource.url=${HS_COMPLAINT_TEST_PG_URL}","spring.datasource.username=postgres",
     "spring.datasource.password=hs_phase04_test","spring.jpa.hibernate.ddl-auto=create-drop","spring.profiles.active=test"})
-@Import({com.hs.contract.notification.AgreementSigningNotificationWriter.class,com.hs.contract.notification.RenewalNotificationWriter.class,com.hs.contract.notification.TerminationNotificationWriter.class,com.hs.contract.notification.InvoiceNotificationWriter.class,com.hs.listing.notification.RentalRequestNotificationWriter.class,com.hs.payment.notification.PaymentNotificationWriter.class,ContractLifecycleService.class,PaymentRequestService.class,DepositLedgerService.class,ComplaintCaseService.class,ComplaintEvidenceAccessChecker.class})
+@Import({com.hs.contract.notification.AgreementSigningNotificationWriter.class,com.hs.contract.notification.RenewalNotificationWriter.class,com.hs.contract.notification.TerminationNotificationWriter.class,com.hs.contract.notification.InvoiceNotificationWriter.class,com.hs.listing.notification.RentalRequestNotificationWriter.class,com.hs.payment.notification.PaymentNotificationWriter.class,LeaseManagementService.class,ContractLifecycleService.class,PaymentRequestService.class,DepositLedgerService.class,ComplaintCaseService.class,ComplaintEvidenceAccessChecker.class})
 class ComplaintCasePostgresTest {
     @SpringBootConfiguration @EntityScan("com.hs")
     @EnableJpaRepositories(basePackageClasses={com.hs.contract.notification.ContractNotificationOutboxRepository.class,com.hs.listing.notification.RentalRequestNotificationOutboxRepository.class,com.hs.payment.notification.PaymentNotificationOutboxRepository.class, com.hs.payment.receipt.PaymentReceiptRepository.class,ContractRepository.class,RentalRequestRepository.class,PaymentRequestRepository.class,StorageObjectRepository.class})
@@ -83,6 +83,7 @@ class ComplaintCasePostgresTest {
     @MockitoBean TransferReferenceGenerator references;
     @MockitoBean PaymentProofUploadSessionService uploadSessions;
     @Autowired ContractLifecycleService service;
+    @Autowired LeaseManagementService management;
     @Autowired ComplaintCaseService complaints;
     @Autowired ComplaintEvidenceAccessChecker access;
     @Autowired DisputeCaseRepository cases;
@@ -138,6 +139,61 @@ class ComplaintCasePostgresTest {
         when(references.generateUniqueReference()).thenAnswer(call->"HS"+UUID.randomUUID().toString().replace("-","").substring(0,15));
         TestTransaction.flagForCommit();TestTransaction.end();
     }
+    @Test void paymentScopeAndOverdueQueueSurviveRealDatabaseRoundTrip() {
+        var payment=paymentRepo.findByRentalRequestIdAndType(rentalId,PaymentType.RESERVATION_DEPOSIT).orElseThrow();
+        var c=complaints.open(rentalId,"tenant",new ComplaintOpen(ComplaintCategory.PAYMENT,
+                "Cần xem lại khoản tiền đã thanh toán",null,false,payment.getId()));
+        assertEquals(payment.getId(),complaints.get(c.id(),"tenant").paymentId());
+        assertTrue(cases.existsBlockingPayment(rentalId,payment.getId()));
+        assertFalse(cases.existsBlockingPayment(rentalId,"another-payment"));
+        admin("admin");
+        time.instant=c.respondBy().plus(Duration.ofHours(48)).minusSeconds(1);
+        assertTrue(complaints.attention("admin",1).stream().noneMatch(row->row.reference().equals(c.id())));
+        time.instant=time.instant.plusSeconds(1);
+        assertTrue(complaints.attention("admin",1).stream().anyMatch(row->row.reference().equals(c.id())));
+    }
+
+    @Test void adminDecisionOnlyDisablesAutomaticConfirmationOfTheReviewedReport() {
+        var payment=paymentRepo.findByRentalRequestIdAndType(rentalId,PaymentType.RESERVATION_DEPOSIT).orElseThrow();
+        var pending=claim(escalate(complaints.open(rentalId,"tenant",new ComplaintOpen(ComplaintCategory.PAYMENT,
+                "Cần xem lại khoản tiền đã thanh toán",null,false,payment.getId()))));
+        complaints.adminAct(pending.id(),"admin","DECIDE",new ComplaintAction(pending.revision(),
+                "Chủ nhà có chứng cứ chưa nhận đủ khoản thanh toán",List.of(),"LANDLORD_FAVORED",null,null));
+        assertFalse(cases.existsBlockingPayment(rentalId,payment.getId()));
+        assertTrue(cases.hasAdminDecisionSince(payment.getId(),time.now().minusSeconds(1)));
+        assertFalse(cases.hasAdminDecisionSince(payment.getId(),time.now().plusSeconds(1)));
+        assertEquals(time.now().plus(Duration.ofDays(7)),management.get(id,"owner").winnerChoiceDueAt());
+        time.instant=time.now().plus(Duration.ofDays(7));
+        assertFalse(management.get(id,"owner").actions().contains("TERMINATE"));
+        var second=claim(escalate(open(ComplaintCategory.TERMS)));
+        complaints.adminAct(second.id(),"admin","DECIDE",new ComplaintAction(second.revision(),
+                "Người thuê đã có đủ căn cứ về điều khoản hợp đồng",List.of(),"TENANT_FAVORED",null,null));
+        assertEquals(second.id(),management.get(id,"tenant").complaintId());
+        assertTrue(management.get(id,"tenant").actions().contains("TERMINATE"));
+    }
+
+    @Test void adjudicatedRefundCanBeAcknowledgedDirectlyInCashAndCannotBePaidTwice() {
+        var pending=claim(escalate(open(ComplaintCategory.TERMS)));
+        var closed=complaints.adminAct(pending.id(),"admin","DECIDE",new ComplaintAction(pending.revision(),
+                "Chứng cứ cho thấy người thuê có căn cứ khiếu nại",List.of(),"TENANT_FAVORED",null,null));
+        assertTrue(closed.finalClosed());
+        var before=management.get(id,"tenant");
+        var choice=new LeaseManagementService.Change(before.revision(),closed.id(),null,null);
+        assertThrows(AppException.class,()->management.act(id,"owner","TERMINATE",choice));
+        var after=management.act(id,"tenant","TERMINATE",choice);
+        assertEquals(ContractStatus.TERMINATED,contracts.findById(id).orElseThrow().getStatus());
+        assertThrows(AppException.class,()->management.act(id,"tenant","TERMINATE",choice));
+        assertEquals(DepositStatus.REFUND_DUE,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());
+        var handover=new com.hs.payment.dto.PaymentHandoverRequest(principal,Instant.now(),null,null,
+                com.hs.payment.model.constant.PaymentMethod.CASH);
+        assertThrows(AppException.class,()->payments.confirmDirect(after.refundPaymentId(),"owner",handover));
+        payments.confirmDirect(after.refundPaymentId(),"tenant",handover);
+        payments.confirmDirect(after.refundPaymentId(),"tenant",handover);
+        assertEquals(DepositStatus.REFUNDED,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());
+        assertEquals(PaymentStatus.CONFIRMED,paymentRepo.findById(after.refundPaymentId()).orElseThrow().getStatus());
+        assertEquals(List.of("HANDOVER"),management.get(id,"owner").actions());
+    }
+
     ContractClosure proposal(String deduction){
         clock("2027-01-14T10:00:00");
         return service.proposeClosure(id,"owner",new ClosurePayload(null,null,new BigDecimal(deduction),"Đã bàn giao và thống nhất khấu trừ theo hiện trạng",true)).closure();
@@ -172,7 +228,9 @@ class ComplaintCasePostgresTest {
     }
     @ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(ComplaintCategory.class)
     void partiesCanOpenCategoriesButOnlyActualClosureObjectionCanOpenSettlementCase(ComplaintCategory category){
-        if(category==ComplaintCategory.DEPOSIT_SETTLEMENT){assertThrows(AppException.class,()->open(category));return;}
+        if(category==ComplaintCategory.DEPOSIT_SETTLEMENT || category==ComplaintCategory.PAYMENT){
+            assertThrows(AppException.class,()->open(category));return;
+        }
         var c=open(category);assertEquals(DisputeCaseStatus.OPEN,c.status());assertEquals(time.now().plusSeconds(48*3600),c.respondBy());assertEquals("owner",c.responseDueFor());
         assertThrows(AppException.class,()->open(category));assertThrows(AppException.class,()->complaints.get(c.id(),"stranger"));
         assertThrows(AppException.class,()->complaints.open(rentalId,"stranger",new ComplaintOpen(category,"Không thuộc hồ sơ thuê của tôi",null,false)));

@@ -113,19 +113,19 @@ class OnboardingPersistencePostgresTest {
             .status(PaymentStatus.REJECTED).totalAmount(new BigDecimal("5000000"))
             .transferReference("HS"+UUID.randomUUID().toString().substring(0,12)).dueAt(clock.now().minusSeconds(60)).build()).getId();
         em.clear();
-        if(received) when(paymentService.confirmReceipt(paymentId,"owner")).thenAnswer(call->{
+        if(received) doAnswer(call->{
             var p=payments.findById(paymentId).orElseThrow();em.refresh(p);
-            assertEquals(PaymentStatus.TRANSFER_REPORTED,p.getStatus(),"Existing receipt path must see flushed state after refresh");
+            assertEquals(PaymentStatus.REJECTED,p.getStatus(),"The payment service owns the receipt transition");
             p.setStatus(PaymentStatus.CONFIRMED);p.setConfirmedAt(clock.now());payments.saveAndFlush(p);return null;
-        });
-        service.resolveReview(id,paymentId,"owner",new RentalOnboardingService.ReviewDecision(received,"Đã đối chiếu lại khoản bị từ chối"));
+        }).when(paymentService).confirmLateReceipt(any(),eq("owner"),eq(PaymentMethod.BANK_TRANSFER));
+        service.resolveReview(id,paymentId,"owner",new RentalOnboardingService.ReviewDecision(received,"Đã đối chiếu lại khoản bị từ chối",received?PaymentMethod.BANK_TRANSFER:null));
         em.flush();em.clear();
         var p=payments.findById(paymentId).orElseThrow();var r=rentals.findById(id).orElseThrow();
         assertEquals(received?PaymentStatus.CONFIRMED:PaymentStatus.AWAITING_TRANSFER,p.getStatus());
         assertEquals(LocalDate.of(2026,11,1),r.getMoveInDate());assertEquals(3,r.getLeaseMonths());
         assertEquals(PaymentStatus.CONFIRMED,payments.findByRentalRequestIdAndType(id,PaymentType.RESERVATION_DEPOSIT).orElseThrow().getStatus());
-        if(received) verify(paymentService).confirmReceipt(paymentId,"owner");
-        else {assertEquals(clock.now().plusSeconds(86400),p.getDueAt());assertEquals(p.getDueAt(),r.getHoldExpiresAt());verify(paymentService,never()).confirmReceipt(anyString(),anyString());}
+        if(received) verify(paymentService).confirmLateReceipt(any(),eq("owner"),eq(PaymentMethod.BANK_TRANSFER));
+        else {assertEquals(clock.now().plusSeconds(86400),p.getDueAt());assertEquals(p.getDueAt(),r.getHoldExpiresAt());verify(paymentService,never()).confirmLateReceipt(any(),anyString(),any());}
     }
     @Test void defaultCompletionRollsBackFinancialAndParkingChangesThenRetriesSafely() {
         var r=rentals.findById(id).orElseThrow();r.setMoveInDate(LocalDate.of(2026,10,19));

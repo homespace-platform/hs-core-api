@@ -15,6 +15,7 @@ import com.hs.listing.service.ListingAmenitySnapshots;
 import com.hs.listing.service.ListingPolicyService;
 import com.hs.payment.dto.BankAccountSnapshotDto;
 import com.hs.payment.model.PaymentRequest;
+import com.hs.payment.model.constant.PaymentMethod;
 import com.hs.user.model.User;
 import com.hs.user.service.KycService;
 import com.hs.user.repository.UserRepository;
@@ -765,7 +766,7 @@ public class ContractDataBuilder {
         map.put("paymentCycle", paymentCycle);
         map.put("paymentDueDay", MonthlyBillingSchedule.paymentDueDescription());
         map.put("paymentDueOffsetDays", MonthlyBillingSchedule.PAYMENT_WINDOW_DAYS);
-        map.put("paymentMethod", "Chuyển khoản trực tiếp vào tài khoản ngân hàng của Bên A chỉ định trong Hợp đồng này");
+        map.put("paymentMethod", ContractRenderService.RENT_PAYMENT_METHODS);
         map.put("depositAmountValue", deposit.toPlainString());
         map.put("depositAmountNumber", ContractRenderService.formatVND(deposit));
         map.put("depositAmountWords", VietnameseCurrencyTextConverter.toWords(deposit));
@@ -1000,25 +1001,29 @@ public class ContractDataBuilder {
             rentPaid&&depositPaid?"Đã xác nhận đủ hai khoản":"Cọc và tiền thuê thanh toán riêng; chưa xác nhận đủ hai khoản"));
         map.put("rows",rows);map.put("totalAmount",ContractRenderService.formatVND(rentAmount.add(deposit.getTotalAmount())));
         map.put("status",rentPaid&&depositPaid?"Hai khoản đã được xác nhận":"Chưa xác nhận đủ tiền tháng đầu và tiền cọc");
-        map.put("transferReference","Cọc: "+deposit.getTransferReference()+"; tiền thuê: "+(rent==null?"chưa mở":rent.getTransferReference()));
+        map.put("transferReference","Cọc: "+paymentReference(deposit)+"; tiền thuê: "+(rent==null?"chưa mở":paymentReference(rent)));
         map.put("transactionCode",map.get("transferReference"));
         map.put("depositReceipt",receiptNote(deposit));map.put("rentReceipt",receiptNote(rent));
         return map;
     }
+    private String paymentReference(PaymentRequest p) {
+        return p.getPaymentMethod() == PaymentMethod.CASH ? "Tiền mặt" : p.getTransferReference();
+    }
+
     private String receiptNote(PaymentRequest p) {
         if(p==null)return "Chưa mở thanh toán";
         if(p.getTotalAmount()!=null&&p.getTotalAmount().signum()==0&&p.getStatus()==com.hs.payment.model.constant.PaymentStatus.CONFIRMED)
             return "Không yêu cầu thanh toán; không phát sinh chuyển khoản";
         String label=p.getStatus()==null?"Chưa xác định":switch(p.getStatus()) {
             case CONFIRMED -> "Đã xác nhận nhận đủ tiền";
-            case AWAITING_TRANSFER -> "Chưa báo chuyển khoản";
-            case TRANSFER_REPORTED -> "Đã báo chuyển; chờ xác nhận thực nhận";
-            case REJECTED -> "Chứng từ chưa được chấp nhận; cần đối soát";
+            case AWAITING_TRANSFER -> "Chưa báo thanh toán";
+            case TRANSFER_REPORTED -> "Đã báo thanh toán; chờ xác nhận thực nhận";
+            case REJECTED -> "Bên nhận từ chối xác nhận";
             case CANCELLED -> "Đã hủy";
             case EXPIRED,OVERDUE,DISPUTED -> "Đã hết hạn; cần xử lý";
         };
-        String note="Mã: "+p.getTransferReference()+"; trạng thái: "+label;
-        if(p.getPayerReportedAt()!=null)note+="; báo chuyển: "+DATE_TIME_FORMATTER.format(p.getPayerReportedAt().atZone(VIETNAM_ZONE));
+        String note=(p.getPaymentMethod() == PaymentMethod.CASH ? "Tiền mặt" : "Mã: "+p.getTransferReference())+"; trạng thái: "+label;
+        if(p.getPayerReportedAt()!=null)note+="; báo thanh toán: "+DATE_TIME_FORMATTER.format(p.getPayerReportedAt().atZone(VIETNAM_ZONE));
         if(p.getConfirmedAt()!=null)note+="; xác nhận: "+DATE_TIME_FORMATTER.format(p.getConfirmedAt().atZone(VIETNAM_ZONE));
         return note;
     }
@@ -1030,7 +1035,8 @@ public class ContractDataBuilder {
             List<Map<String, Object>> charges) {
         Map<String, Object> map = new LinkedHashMap<>();
 
-        String status = "Khoản chuyển đã được hai bên xác nhận";
+        String status = "Chưa có dữ liệu thanh toán";
+        boolean cash = payment != null && payment.getPaymentMethod() == PaymentMethod.CASH;
         String paidAt = "";
         String payerReportedAt = "";
         String payeeConfirmedAt = "";
@@ -1046,9 +1052,9 @@ public class ContractDataBuilder {
         if (payment != null) {
             if (payment.getStatus() != null) {
                 status = switch (payment.getStatus()) {
-                    case CONFIRMED -> "Khoản chuyển đã được hai bên xác nhận";
-                    case TRANSFER_REPORTED -> "Người thuê đã báo chuyển, đang chờ chủ nhà xác nhận";
-                    case AWAITING_TRANSFER -> "Chờ người thuê chuyển khoản";
+                    case CONFIRMED -> cash ? "Đã ghi nhận thanh toán tiền mặt" : "Đã ghi nhận thanh toán";
+                    case TRANSFER_REPORTED -> "Người thuê đã báo thanh toán, đang chờ chủ nhà xác nhận";
+                    case AWAITING_TRANSFER -> "Chờ người thuê thanh toán";
                     case REJECTED -> "Chủ nhà từ chối xác nhận";
                     case EXPIRED -> "Yêu cầu thanh toán đã hết hạn";
                     case CANCELLED -> "Yêu cầu thanh toán đã hủy";
@@ -1065,10 +1071,10 @@ public class ContractDataBuilder {
             if (payment.getPayeeConfirmedAt() != null) {
                 payeeConfirmedAt = DATE_TIME_FORMATTER.format(payment.getPayeeConfirmedAt().atZone(VIETNAM_ZONE));
             }
-            if (payment.getTransferReference() != null) {
-                transferRef = payment.getTransferReference();
+            if (paymentReference(payment) != null) {
+                transferRef = paymentReference(payment);
             }
-            if (payment.getBankTransactionReference() != null) {
+            if (!cash && payment.getBankTransactionReference() != null) {
                 bankTxnRef = payment.getBankTransactionReference();
             }
             if (payment.getTotalAmount() != null) {
@@ -1096,7 +1102,7 @@ public class ContractDataBuilder {
         // Các hàng của bảng {{#initialPaymentTable}}
         List<Map<String, String>> rows = new ArrayList<>();
         rows.add(createPaymentRow("Tiền thuê kỳ đầu", ContractRenderService.formatVND(monthlyRent),
-                "Chuyển khoản trực tiếp vào tài khoản Bên A"));
+                cash ? "Tiền mặt giao trực tiếp cho Bên A" : "Chuyển khoản trực tiếp vào tài khoản Bên A"));
         if (upfrontCharges.compareTo(BigDecimal.ZERO) > 0) {
             rows.add(createPaymentRow("Chi phí cố định kỳ đầu", ContractRenderService.formatVND(upfrontCharges),
                     "Khoản phí dịch vụ cố định tháng đầu"));
@@ -1104,11 +1110,11 @@ public class ContractDataBuilder {
         rows.add(createPaymentRow("Tiền đặt cọc", ContractRenderService.formatVND(deposit),
                 "Bên A hoàn cọc trực tiếp cho Bên B khi chấm dứt hợp đồng"));
 
-        String noteTotal = "Khoản chuyển đã được hai bên xác nhận trực tiếp";
+        String noteTotal = status;
         if (isNotBlank(payerReportedAt) && isNotBlank(payeeConfirmedAt)) {
-            noteTotal = "Bên B báo chuyển: " + payerReportedAt + " | Bên A xác nhận: " + payeeConfirmedAt;
+            noteTotal = "Bên B báo thanh toán: " + payerReportedAt + " | Ghi nhận: " + payeeConfirmedAt;
         } else if (isNotBlank(confirmedAt)) {
-            noteTotal = "Hai bên xác nhận lúc: " + confirmedAt;
+            noteTotal = "Ghi nhận thanh toán lúc: " + confirmedAt;
         }
         rows.add(createPaymentRow("Tổng cộng", ContractRenderService.formatVND(total), noteTotal));
 

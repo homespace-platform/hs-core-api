@@ -26,7 +26,8 @@ import lombok.RequiredArgsConstructor;
  * Notification-service only: PDFs to attach to emails. /internal/** is rejected without the gateway secret by
  * UserContextFilter. Ids: rental-receipts = payment request id (event data.paymentId; a receipt id also works),
  * membership-receipts = membership order id (data.orderId), overpayment-receipts = overpayment id,
- * lease-bundles = lease contract id. recipientId must be the receipt owner / a contract party.
+ * deposit-agreements = deposit signing contract id, lease-bundles = lease contract id.
+ * recipientId must be the receipt owner / a contract party.
  */
 @RestController
 @RequiredArgsConstructor
@@ -50,6 +51,7 @@ public class DocumentInternalController {
             case "rental-receipts" -> List.of(rentalReceipts.pdfForRecipient(id, recipientId));
             case "membership-receipts" -> List.of(membershipReceipts.pdfForRecipient(id, recipientId, false));
             case "overpayment-receipts" -> List.of(membershipReceipts.pdfForRecipient(id, recipientId, true));
+            case "deposit-agreements" -> List.of(leaseBundles.deposit(id, recipientId));
             case "lease-bundles" -> leaseBundles.bundle(id, recipientId);
             default -> throw InternalDocumentError.NOT_FOUND.exception();
         };

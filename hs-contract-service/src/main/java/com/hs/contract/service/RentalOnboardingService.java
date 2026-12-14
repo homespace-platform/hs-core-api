@@ -256,15 +256,15 @@ public class RentalOnboardingService {
                 +(hasRentRefund?"Tiền thuê đã nhận được theo dõi trong khoản hoàn riêng.":"Không có tiền thuê cần hoàn.");
         }
         else if(r.getStatus()!=RentalRequestStatus.ACCEPTED){stage=r.getStatus().name();message="Yêu cầu chưa được chấp nhận hoặc không còn hiệu lực.";}
-        else if(r.getCancellationRefundApprovedAt()!=null){stage="CANCELLATION_REFUND_PENDING";message="Đã đồng ý hủy. Phòng vẫn được giữ cho đến khi người thuê xác nhận nhận đủ tiền hoàn. Sau khi chủ nhà báo đã hoàn tiền, nếu người thuê không xác nhận hoặc từ chối trong 72 giờ, hệ thống sẽ tự xác nhận đã nhận.";}
+        else if(r.getCancellationRefundApprovedAt()!=null){stage="CANCELLATION_REFUND_PENDING";message="Đã đồng ý hủy. Phòng vẫn được giữ đến khi ghi nhận đủ tiền hoàn. Người thuê có thể xác nhận ngay khi nhận đủ tiền. Nếu có chứng từ hợp lệ và không có tranh chấp liên quan, hệ thống có thể tự xác nhận sau 72 giờ không phản hồi và đã cảnh báo. Tiền mặt không có chứng từ cần người nhận xác nhận.";}
         else if(r.getResolutionWorkflowId()!=null){stage="RESOLUTION_PENDING";message="Đang xử lý hồ sơ trước thuê. Xem đề nghị, phản hồi hoặc khiếu nại tại mục Xử lý cọc và ký bên dưới.";}
         else if(r.getCancellationRequestedAt()!=null){stage="CANCELLATION_REQUESTED";message="Người thuê đề nghị hủy hồ sơ và hoàn tiền; chờ chủ nhà quyết định.";}
         else if(unresolved(deposit)||unresolved(rent)||depositExempt&&deposit!=null&&!confirmed(deposit)){stage="REQUIRES_REVIEW";
             message=deposit!=null&&deposit.getStatus()==PaymentStatus.REJECTED||rent!=null&&rent.getStatus()==PaymentStatus.REJECTED
-                ?"Khoản chuyển đã bị từ chối. Chủ nhà cần mở lại hoặc xác nhận sau khi đối soát; hệ thống không tự xác nhận khoản đã bị từ chối. Phòng tiếp tục được giữ."
-                :"Chủ nhà cần kiểm tra và xác nhận hoặc từ chối khoản chuyển. Nếu quá hạn xác nhận mà chủ nhà không phản hồi, hệ thống sẽ cảnh báo rồi tự xác nhận là đã nhận tiền. Phòng tiếp tục được giữ.";}
-        else if(!depositReady(r)&&(deposit!=null&&deposit.getStatus()==PaymentStatus.TRANSFER_REPORTED||rent!=null&&rent.getStatus()==PaymentStatus.TRANSFER_REPORTED)){stage="AWAITING_DEPOSIT_CONFIRMATION";message="Đã báo chuyển khoản giữ chỗ, chờ chủ nhà xác nhận nhận đủ tiền.";}
-        else if(!depositReady(r)){stage="AWAITING_DEPOSIT";message="Chờ chuyển khoản giữ chỗ trước hạn ghi trên yêu cầu thanh toán.";}
+                ?"Khoản thanh toán đã bị từ chối. Chủ nhà cần mở lại hoặc xác nhận sau khi kiểm tra. Hệ thống không tự xác nhận khoản đã bị từ chối. Phòng tiếp tục được giữ."
+                :"Chủ nhà cần kiểm tra và xác nhận hoặc từ chối khoản thanh toán. Phòng tiếp tục được giữ. Tiền mặt không có chứng từ cần người nhận xác nhận. Khoản có chứng từ hợp lệ và không có tranh chấp liên quan có thể được tự xác nhận sau khi cảnh báo và quá hạn phản hồi.";}
+        else if(!depositReady(r)&&(deposit!=null&&deposit.getStatus()==PaymentStatus.TRANSFER_REPORTED||rent!=null&&rent.getStatus()==PaymentStatus.TRANSFER_REPORTED)){stage="AWAITING_DEPOSIT_CONFIRMATION";message="Đã báo thanh toán giữ chỗ, chờ chủ nhà xác nhận nhận đủ tiền.";}
+        else if(!depositReady(r)){stage="AWAITING_DEPOSIT";message="Chờ thanh toán giữ chỗ trước hạn ghi trên yêu cầu thanh toán.";}
         else if(!depositSigned){stage="AWAITING_DEPOSIT_SIGNATURE";message=depositDocument==null?"Đã xác nhận cọc. Đang chuẩn bị hợp đồng cọc; kiểm tra mẫu và dữ liệu nếu chưa có văn bản. Không chuyển tiền thêm.":"Đã xác nhận tiền. Hai bên cần ký số hợp đồng cọc trước khi ký hợp đồng thuê.";}
         else if(rent==null){stage="WAITING_START";message=depositExempt?"Không yêu cầu đặt cọc, bỏ qua hợp đồng cọc. Tiền thuê tháng đầu và ký hợp đồng thuê mở vào ngày bắt đầu thuê.":"Đã xác nhận cọc. Tiền tháng đầu và ký hợp đồng mở vào ngày bắt đầu thuê.";}
         else if(!paid){
@@ -429,6 +429,7 @@ public class RentalOnboardingService {
         for(var type:List.of(PaymentType.RESERVATION_DEPOSIT,PaymentType.INITIAL)) {
             var p=payments.findByRentalRequestIdAndTypeForUpdate(id,type).orElse(null);
             if(p!=null) {
+                if(paymentService.blocked(p))throw invalid("Cần xử lý khiếu nại thanh toán trước khi hủy giữ chỗ.");
                 if(!PaymentRequestService.cancellableBeforeTransfer(p))throw invalid("Đã có tiền/chứng từ cần đối soát. Hãy dùng đề nghị hủy và hoàn tiền, không hủy giữ chỗ ngay.");
                 rows.add(p);
             }
@@ -490,7 +491,7 @@ public class RentalOnboardingService {
                 var payment=payments.findByRentalRequestIdAndTypeForUpdate(id,type).orElse(null);
                 if(payment==null)continue;
                 if(payment.getStatus()==PaymentStatus.TRANSFER_REPORTED)
-                    throw invalid("Hãy xác nhận hoặc từ chối chứng từ chuyển khoản trước khi quyết định hủy.");
+                    throw invalid("Hãy xác nhận hoặc từ chối khoản thanh toán trước khi quyết định hủy.");
                 if(confirmed(payment)){
                     if(payment.getTotalAmount().signum()>0)receipts.add(payment);
                 }
@@ -514,7 +515,7 @@ public class RentalOnboardingService {
             :r.getStatus()==RentalRequestStatus.ACCEPTED?Event.RENTAL_CANCELLATION_REFUND_PENDING:Event.RENTAL_REQUEST_CANCELLED,Side.RENTER);
         return view(r,actor);
     }
-    public record ReviewDecision(boolean received,@NotBlank @Size(min=10,max=1000) String reason) {}
+    public record ReviewDecision(boolean received,@NotBlank @Size(min=10,max=1000) String reason, PaymentMethod paymentMethod) {}
     @Transactional public View reopenSigning(String id,String actor,Cancellation note) {
         var r=rental(id,actor);var rent=payments.findByRentalRequestIdAndTypeForUpdate(id,PaymentType.INITIAL).orElseThrow(()->invalid("Chưa có khoản tiền tháng đầu."));
         if(!actor.equals(r.getOwnerId())||r.getStatus()!=RentalRequestStatus.ACCEPTED||!confirmed(rent)||!depositReady(r)||r.getCancellationRequestedAt()!=null||r.getCancellationRefundApprovedAt()!=null)
@@ -530,12 +531,15 @@ public class RentalOnboardingService {
         var r=rental(id,actor);
         entityManager.refresh(r);
         if(!actor.equals(r.getOwnerId())||r.getStatus()!=RentalRequestStatus.ACCEPTED)throw invalid("Không có quyền xử lý đối soát.");
-        var p=payments.findById(paymentId).filter(x->id.equals(x.getRentalRequestId())).orElseThrow(()->invalid("Không tìm thấy khoản chuyển."));
+        var p=payments.findById(paymentId).filter(x->id.equals(x.getRentalRequestId())).orElseThrow(()->invalid("Không tìm thấy khoản thanh toán."));
         entityManager.refresh(p,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if(!PaymentRequestService.isOnboarding(p)||!(p.getStatus()==PaymentStatus.REJECTED
-                ||p.getStatus()==PaymentStatus.AWAITING_TRANSFER&&p.getDueAt()!=null&&!time.now().isBefore(p.getDueAt())))throw invalid("Khoản chuyển không ở trạng thái cần đối soát.");
+                ||p.getStatus()==PaymentStatus.AWAITING_TRANSFER&&p.getDueAt()!=null&&!time.now().isBefore(p.getDueAt())))throw invalid("Khoản thanh toán không ở trạng thái cần kiểm tra.");
+        if(paymentService.blocked(p)) throw invalid("Khoản tiền đang được giải quyết khiếu nại.");
+        if(decision.received() && decision.paymentMethod()==null)
+            throw invalid("Vui lòng chọn phương thức thực nhận trước khi xác nhận.");
         audit(r,actor,decision.received()?"PAYMENT_RECEIPT_VERIFIED":"PAYMENT_REOPENED",decision.reason());
-        if(decision.received()) {p.setStatus(PaymentStatus.TRANSFER_REPORTED);payments.saveAndFlush(p);paymentService.confirmReceipt(p.getId(),actor);}
+        if(decision.received()) paymentService.confirmLateReceipt(p,actor,decision.paymentMethod());
         else {
             var previousHold=r.getHoldExpiresAt();
             p.setStatus(PaymentStatus.AWAITING_TRANSFER);p.setRejectedReason(decision.reason().trim());p.setDueAt(time.now().plus(Duration.ofHours(rentWindowHours)));payments.save(p);r.setHoldExpiresAt(p.getDueAt());rentals.save(r);

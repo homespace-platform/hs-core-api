@@ -19,6 +19,10 @@ public class ComplaintAdminController {
     private final ComplaintCaseService service;
     @GetMapping public PageResponse<ComplaintView> list(@RequestParam(required=false) DisputeCaseStatus status,@RequestParam(required=false) ComplaintCategory category,
         @RequestParam(required=false) Boolean overdue,@RequestParam(defaultValue="1") @Min(1) int page,@RequestParam(defaultValue="20") @Min(1) @Max(50) int size){return service.adminList(actor(),status,category,overdue,page,size);}
+    @GetMapping("/attention")
+    public ApiResponse<java.util.List<ComplaintCaseService.Attention>> attention(@RequestParam(defaultValue="1") @Min(1) @Max(100000) int page) {
+        return ApiResponse.<java.util.List<ComplaintCaseService.Attention>>builder().result(service.attention(actor(),page)).build();
+    }
     @GetMapping("/{id}") public ApiResponse<ComplaintView> get(@PathVariable String id){return result(service.adminGet(id,actor()));}
     @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('COMPLAINT_RESOLVE')")
     @PostMapping("/{id}/actions/{action}") public ApiResponse<ComplaintView> act(@PathVariable String id,@PathVariable String action,@Valid @RequestBody ComplaintAction p){return result(service.adminAct(id,actor(),action,p));}

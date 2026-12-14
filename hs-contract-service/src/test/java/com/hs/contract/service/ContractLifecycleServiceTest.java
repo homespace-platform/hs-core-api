@@ -106,6 +106,36 @@ class ContractLifecycleServiceTest {
         });
         clock("2026-12-13T10:00:00");
     }
+    @Test void landlordDecisionRetainsOnlyBalanceWithoutReleasingOccupiedRoom() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"complaintCases",mock(DisputeCaseRepository.class));
+        var m = root.managementState(); m.setLeaseWinner("LANDLORD"); m.setWinnerComplaintId("case");
+        deposit.setHeldAmount(new BigDecimal("12000000"));
+        deposit.setRetainedAmount(new BigDecimal("8000000"));
+        service.terminateByDecision(root,m);
+        assertEquals(ContractStatus.TERMINATED,root.getStatus());
+        assertEquals(DepositStatus.RETAINED_BY_LANDLORD,deposit.getStatus());
+        assertEquals(new BigDecimal("20000000"),deposit.getRetainedAmount());
+        assertEquals(0,deposit.getHeldAmount().signum());
+        verify(depositAgreements).terminateWithLease(eq(root),contains("case"));
+        verifyNoInteractions(listings,parking);
+        assertTrue(paymentData.isEmpty());
+        assertThrows(AppException.class,()->service.terminateByDecision(root,m));
+    }
+    @Test void tenantDecisionCreatesOneRealRefundButDoesNotConfirmIt() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"complaintCases",mock(DisputeCaseRepository.class));
+        var m = root.managementState(); m.setLeaseWinner("TENANT"); m.setWinnerComplaintId("case");
+        service.terminateByDecision(root,m);
+        var p=paymentData.get(m.getDecisionRefundId());
+        assertEquals("owner",p.getPayerId());
+        assertEquals("tenant",p.getPayeeId());
+        assertEquals(PaymentType.DEPOSIT_REFUND,p.getType());
+        assertEquals(PaymentStatus.AWAITING_TRANSFER,p.getStatus());
+        assertEquals(deposit.getHeldAmount(),p.getTotalAmount());
+        assertEquals(DepositStatus.REFUND_DUE,deposit.getStatus());
+        verify(depositAgreements).terminateWithLease(eq(root),contains("case"));
+        verifyNoInteractions(listings,parking);
+    }
+
     void clock(String local) { var now=LocalDateTime.parse(local).atZone(BillingTime.ZONE);when(time.now()).thenReturn(now.toInstant());when(time.today()).thenReturn(now.toLocalDate()); }
     @Test void renewalWindowIsAnnouncedOnceForTheCurrentEffectiveEndAndNeverBeforeTheWindow() {
         root.setEffectiveLeaseMonths(4);clock("2026-12-13T10:00:00");

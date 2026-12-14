@@ -107,6 +107,21 @@ class ComplaintCaseServiceTest {
         verifyNoMoreInteractions(notifications);
     }
 
+    @Test void finalDecisionAuthorizesOnlyTheWinnerAndLeavesLeaseActive() {
+        var lease=contracts.findById("contract").orElseThrow();
+        lease.setStatus(com.hs.contract.model.constant.ContractStatus.ACTIVE);
+        ReflectionTestUtils.setField(service,"leaseNotices",mock(com.hs.contract.notification.TerminationNotificationWriter.class));
+        service.adminAct("case","admin","CLAIM",action(7));
+        var decision=new ComplaintAction(complaint.getRevision(),"Đã xem xét chứng cứ hai bên",List.of(),"TENANT_FAVORED",null,null);
+        var result=service.adminAct("case","admin","DECIDE",decision);
+        assertTrue(result.finalClosed());
+        assertEquals("TENANT",lease.getManagement().getLeaseWinner());
+        assertEquals("case",lease.getManagement().getWinnerComplaintId());
+        assertNull(lease.getManagement().getWinnerChoice());
+        assertEquals(com.hs.contract.model.constant.ContractStatus.ACTIVE,lease.getStatus());
+        assertThrows(AppException.class,()->service.adminAct("case","admin","DECIDE",decision));
+    }
+
     private void admin(String id) {
         UserContextHolder.set(new UserContext(id, null));
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(

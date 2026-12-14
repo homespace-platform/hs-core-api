@@ -26,6 +26,14 @@ import java.util.UUID;
 @AllArgsConstructor
 public class Contract extends BaseEntity {
 
+    @Embedded
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private LeaseManagement management;
+
+    public LeaseManagement managementState() {
+        return management == null ? new LeaseManagement() : management;
+    }
+
     @Id
     @Column(length = 36, updatable = false)
     private String id;

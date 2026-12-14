@@ -2,6 +2,7 @@ package com.hs.payment.model;
 
 import com.hs.common.persistence.BaseEntity;
 import com.hs.payment.model.constant.PaymentDirection;
+import com.hs.payment.model.constant.PaymentMethod;
 import com.hs.payment.model.constant.PaymentStatus;
 import com.hs.payment.model.constant.PaymentType;
 import jakarta.persistence.*;
@@ -71,6 +72,26 @@ public class PaymentRequest extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     PaymentStatus status;
+
+    // Nullable for historical transfers. The bank snapshots remain immutable on method changes.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", length = 20)
+    PaymentMethod paymentMethod;
+    Instant handedAt;
+    @Column(length = 500)
+    String paymentNote;
+    String cashProofStorageId;
+
+    public PaymentMethod getPaymentMethod() {
+        return paymentMethod == null ? PaymentMethod.BANK_TRANSFER : paymentMethod;
+    }
+
+    public void recordHandover(PaymentMethod method, Instant when, String note, String proofId) {
+        paymentMethod = method;
+        handedAt = when;
+        paymentNote = note;
+        cashProofStorageId = method == PaymentMethod.CASH ? proofId : null;
+    }
 
     @Builder.Default
     @Column(name = "currency", nullable = false, length = 10)

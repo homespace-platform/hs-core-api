@@ -75,7 +75,7 @@ public class PaymentRequestService {
         if (p.getOpensAt()!=null && now.isBefore(p.getOpensAt()))
             throw new AppException(PaymentErrorCode.PAYMENT_HOLD_EXPIRED,"Chưa đến ngày thanh toán tiền thuê tháng đầu.");
         if (p.getDueAt()!=null && !now.isBefore(p.getDueAt()))
-            throw new AppException(PaymentErrorCode.PAYMENT_HOLD_EXPIRED,"Đã hết hạn chuyển khoản; nếu đã chuyển tiền, hãy yêu cầu đối soát.");
+            throw new AppException(PaymentErrorCode.PAYMENT_HOLD_EXPIRED,"Đã hết hạn thanh toán. Nếu đã giao tiền, hãy liên hệ bên nhận hoặc yêu cầu hỗ trợ.");
         if (rentalRequests!=null) {
             var rental=rentalRequests.findById(p.getRentalRequestId()).orElseThrow();
             if (rental.getStatus()!=com.hs.listing.model.constant.RentalRequestStatus.ACCEPTED)
@@ -273,7 +273,7 @@ public class PaymentRequestService {
                 .qrProvider("VIETQR_QUICK_LINK").qrImageUrl(vietQrProvider.generateQrImageUrl(bank.getBankBin(),bank.getAccountNumber(),bank.getAccountHolderName(),amount,reference))
                 .build());
         paymentLineItemRepository.save(PaymentLineItem.builder().paymentRequestId(payment.getId()).type(type.name()).displayName(description)
-                .quantity(1).unitPrice(amount).amount(amount).calculationDescription("Quyết toán được cả hai bên xác nhận").sortOrder(0).build());
+                .quantity(1).unitPrice(amount).amount(amount).calculationDescription("Nghĩa vụ theo hồ sơ quyết toán hợp đồng").sortOrder(0).build());
         recordEvent(payment.getId(),PaymentEventType.CREATED,null,PaymentStatus.AWAITING_TRANSFER,"SYSTEM","SYSTEM",description,null);
         notifications.enqueue(payment,com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_REQUEST_CREATED,payment.getPayerId());
         return payment;
@@ -316,7 +316,7 @@ public class PaymentRequestService {
     public void syncContractObligationDeadline(PaymentRequest p,Instant now) {
         if(p.getContractId()==null || !Set.of(PaymentType.DEPOSIT_ADJUSTMENT,PaymentType.INITIAL_PAYMENT_REFUND).contains(p.getType())
                 || p.getDueAt()==null || !now.isAfter(p.getDueAt())
-                || p.getStatus()!=PaymentStatus.AWAITING_TRANSFER && p.getStatus()!=PaymentStatus.REJECTED) return;
+                || p.getStatus()!=PaymentStatus.AWAITING_TRANSFER && p.getStatus()!=PaymentStatus.REJECTED || blocked(p)) return;
         boolean alreadyOverdue=paymentEventRepository.existsByPaymentRequestIdAndEventType(p.getId(),PaymentEventType.OVERDUE);
         PaymentStatus before=p.getStatus();p.setStatus(PaymentStatus.OVERDUE);paymentRequestRepository.save(p);
         recordEvent(p.getId(),PaymentEventType.OVERDUE,before,PaymentStatus.OVERDUE,"SYSTEM","SYSTEM","Khoản nghĩa vụ theo hợp đồng đã quá hạn; cần đối soát trạng thái hiện tại",null);
@@ -327,7 +327,7 @@ public class PaymentRequestService {
         PaymentRequest p=paymentRequestRepository.findByIdForUpdate(id).orElseThrow();
         if((p.getType()==PaymentType.DEPOSIT_REFUND || p.getType()==PaymentType.DEPOSIT_ADJUSTMENT || p.getType()==PaymentType.OTHER_CHARGE && p.getContractId()!=null)
                 && p.getDueAt()!=null && now.isAfter(p.getDueAt())
-                && (p.getStatus()==PaymentStatus.AWAITING_TRANSFER || p.getStatus()==PaymentStatus.REJECTED)) {
+                && (p.getStatus()==PaymentStatus.AWAITING_TRANSFER || p.getStatus()==PaymentStatus.REJECTED) && !blocked(p)) {
             PaymentStatus before=p.getStatus(); p.setStatus(PaymentStatus.OVERDUE); paymentRequestRepository.save(p);
             recordEvent(id,PaymentEventType.OVERDUE,before,PaymentStatus.OVERDUE,"SYSTEM","SYSTEM","Khoản quyết toán/hoàn cọc quá hạn, nghĩa vụ thanh toán vẫn còn",null);
         }
@@ -392,7 +392,7 @@ public class PaymentRequestService {
         if (payment == null || payment.getType() != PaymentType.MONTHLY_RENT
                 || !List.of(PaymentStatus.AWAITING_TRANSFER, PaymentStatus.OVERDUE,
                         PaymentStatus.REJECTED).contains(payment.getStatus())) return false;
-        if (newTotal == null || newTotal.compareTo(payment.getTotalAmount()) <= 0) return false;
+        if (newTotal == null || newTotal.compareTo(payment.getTotalAmount()) <= 0 || blocked(payment)) return false;
         try {
             BankAccountSnapshotDto bank = objectMapper.readValue(payment.getPayeeBankAccountSnapshot(),
                     BankAccountSnapshotDto.class);
@@ -434,7 +434,7 @@ public class PaymentRequestService {
                 .orElseThrow(() -> new IllegalStateException("Monthly payment missing for rollover"));
         if (payment.getType() != PaymentType.MONTHLY_RENT || !List.of(
                 PaymentStatus.AWAITING_TRANSFER, PaymentStatus.OVERDUE, PaymentStatus.REJECTED)
-                .contains(payment.getStatus()))
+                .contains(payment.getStatus()) || blocked(payment))
             throw new IllegalStateException("Monthly payment cannot be rolled over while under review or settled");
         PaymentStatus old = payment.getStatus();
         payment.setStatus(PaymentStatus.CANCELLED);
@@ -444,6 +444,113 @@ public class PaymentRequestService {
         paymentRequestRepository.save(payment);
         recordEvent(payment.getId(), PaymentEventType.CANCELLED, old, PaymentStatus.CANCELLED,
                 "SYSTEM", "SYSTEM", payment.getCancelledReason(), null);
+    }
+
+    @Transactional
+    public PaymentRequestResponse reportCash(String id, String actorId, PaymentHandoverRequest request) {
+        PaymentRequest p = lockTransferAction(id);
+        if (!p.getPayerId().equals(actorId)) throw new AppException(PaymentErrorCode.PAYMENT_REQUEST_FORBIDDEN);
+        validateHandover(p, request, false);
+        if (p.getStatus() == PaymentStatus.TRANSFER_REPORTED && p.getPaymentMethod() == PaymentMethod.CASH)
+            return toResponse(p, actorId);
+        String proof = prepareHandover(p, actorId, request, PaymentMethod.CASH);
+        return reportLocked(p, actorId, proof);
+    }
+
+    /** Only the recipient can acknowledge an unreported payment. Never impersonate the payer. */
+    @Transactional
+    public PaymentRequestResponse confirmDirect(String id, String actorId, PaymentHandoverRequest request) {
+        PaymentRequest p = lockTransferAction(id);
+        if (!p.getPayeeId().equals(actorId)) throw new AppException(PaymentErrorCode.PAYMENT_REQUEST_FORBIDDEN);
+        validateHandover(p, request, true);
+        if (p.getStatus() == PaymentStatus.CONFIRMED && p.getPayerReportedAt() == null
+                && p.getPaymentMethod() == request.paymentMethod() && p.getHandedAt() != null)
+            return toResponse(p, actorId);
+        String proof = prepareHandover(p, actorId, request, request.paymentMethod());
+        saveEvidence(p, actorId, proof, p.getHandedAt());
+        return confirmDirectLocked(p, actorId);
+    }
+
+    /** Caller holds the rental and payment locks and has audited the late review. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void confirmLateReceipt(PaymentRequest p, String actorId, PaymentMethod method) {
+        if (!p.getPayeeId().equals(actorId)) throw new AppException(PaymentErrorCode.PAYMENT_REQUEST_FORBIDDEN);
+        if (method == null) throw new AppException(PaymentErrorCode.PAYMENT_HANDOVER_INVALID);
+        if (!isOnboarding(p) || Boolean.FALSE.equals(p.getActive()) ||
+                !(p.getStatus() == PaymentStatus.REJECTED || p.getStatus() == PaymentStatus.AWAITING_TRANSFER
+                  && p.getDueAt() != null && !businessNow().isBefore(p.getDueAt())))
+            throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
+        requireUnblocked(p);
+        p.recordHandover(method, null, null, null);
+        confirmDirectLocked(p, actorId);
+    }
+
+    private PaymentRequestResponse confirmDirectLocked(PaymentRequest p, String actorId) {
+        p.setPayerReportedAt(null);
+        p.setConfirmationDueAt(null);
+        p.setRejectedAt(null);
+        p.setRejectedReason(null);
+        return confirmLocked(p, actorId, p.getDirection() == PaymentDirection.LANDLORD_TO_TENANT ? "TENANT" : "LANDLORD",
+                p.getPaymentMethod() == PaymentMethod.CASH ? "Bên nhận chủ động xác nhận đã nhận đủ tiền mặt"
+                        : "Bên nhận chủ động xác nhận đã nhận đủ tiền chuyển khoản");
+    }
+
+    private void validateHandover(PaymentRequest p, PaymentHandoverRequest r, boolean direct) {
+        if (r == null || r.handedAt() == null || r.handedAt().isBefore(Instant.EPOCH)
+                || r.handedAt().isAfter(Instant.now().plusSeconds(120))
+                || r.note() != null && r.note().length() > 500
+                || direct && r.paymentMethod() == null
+                || !direct && r.paymentMethod() == PaymentMethod.BANK_TRANSFER)
+            throw new AppException(PaymentErrorCode.PAYMENT_HANDOVER_INVALID);
+        if (r.expectedAmount() == null || r.expectedAmount().signum() <= 0
+                || r.expectedAmount().compareTo(p.getTotalAmount()) != 0)
+            throw new AppException(PaymentErrorCode.PAYMENT_AMOUNT_CHANGED);
+    }
+
+    private boolean acceptsReport(PaymentRequest p) {
+        return p.getStatus() == PaymentStatus.AWAITING_TRANSFER || p.getStatus() == PaymentStatus.REJECTED
+                || PaymentTimePolicy.usesBillingTime(p) && p.getStatus() == PaymentStatus.OVERDUE;
+    }
+
+    public boolean blocked(PaymentRequest p) {
+        return disputeCases != null && disputeCases.existsBlockingPayment(p.getRentalRequestId(), p.getId());
+    }
+
+    public List<DisputeCase> paymentDisputes(String paymentId) {
+        return disputeCases.findByDisputedPaymentIdOrderByOpenedAtAsc(paymentId);
+    }
+
+    private void requireUnblocked(PaymentRequest p) {
+        if (blocked(p)) throw new AppException(PaymentErrorCode.PAYMENT_BLOCKED);
+    }
+
+    private String prepareHandover(PaymentRequest p, String actorId, PaymentHandoverRequest r, PaymentMethod method) {
+        requireUnblocked(p);
+        if (!acceptsReport(p) || Boolean.FALSE.equals(p.getActive()))
+            throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
+        validateTransferWindow(p);
+        String proof = r.proofStorageId() == null || r.proofStorageId().isBlank() ? null : r.proofStorageId().trim();
+        if (proof != null && !validProof(p, actorId, proof)) throw new AppException(PaymentErrorCode.PAYMENT_PROOF_INVALID);
+        p.recordHandover(method, r.handedAt(), r.note() == null || r.note().isBlank() ? null : r.note().trim(), proof);
+        return proof;
+    }
+
+    private boolean validProof(PaymentRequest p, String actorId, String proof) {
+        return storageObjectRepository.findById(proof).filter(o -> actorId.equals(o.getOwnerId())
+                && !Boolean.FALSE.equals(o.getActive()) && o.getStatus() == StorageStatus.READY
+                && o.getPurpose() == StoragePurpose.PAYMENT_PROOF && o.getVisibility() == StorageVisibility.PRIVATE
+                && "PAYMENT_REQUEST".equalsIgnoreCase(o.getReferenceType()) && p.getId().equals(o.getReferenceId())).isPresent();
+    }
+
+    private boolean canHandOver(PaymentRequest p) {
+        if (!acceptsReport(p) || Boolean.FALSE.equals(p.getActive()) || p.getTotalAmount() == null
+                || p.getTotalAmount().signum() <= 0) return false;
+        try {
+            validateTransferWindow(p);
+            return true;
+        } catch (AppException | java.util.NoSuchElementException unavailable) {
+            return false;
+        }
     }
 
     @Transactional
@@ -459,12 +566,14 @@ public class PaymentRequestService {
         }
 
         if (payment.getStatus() == PaymentStatus.TRANSFER_REPORTED) {
+            if (payment.getPaymentMethod() != PaymentMethod.BANK_TRANSFER)
+                throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
             // Idempotent return
             return toResponse(payment, actorId);
         }
 
-        if (payment.getStatus() != PaymentStatus.AWAITING_TRANSFER && payment.getStatus() != PaymentStatus.REJECTED
-                && !(PaymentTimePolicy.usesBillingTime(payment) && payment.getStatus() == PaymentStatus.OVERDUE)) {
+        requireUnblocked(payment);
+        if (!acceptsReport(payment) || Boolean.FALSE.equals(payment.getActive())) {
             throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
         }
         if (PaymentTimePolicy.usesBillingTime(payment) && !isOnboarding(payment)
@@ -525,8 +634,30 @@ public class PaymentRequestService {
             throw new AppException(PaymentErrorCode.PAYMENT_PROOF_REQUIRED);
         }
 
+        payment.recordHandover(PaymentMethod.BANK_TRANSFER, null, null, null);
+        return reportLocked(payment, actorId, proofStorageId);
+    }
+
+    private void saveEvidence(PaymentRequest payment, String actorId, String proof, Instant when) {
+        if (proof == null) return;
+        paymentEvidenceRepository.save(PaymentEvidence.builder()
+                .paymentRequestId(payment.getId())
+                .uploadedBy(actorId)
+                .storageObjectId(proof)
+                .declaredTransferTime(when)
+                .note(payment.getPaymentNote())
+                .build());
+    }
+
+    private String handoverAudit(PaymentRequest payment) {
+        if (payment.getHandedAt() == null) return null;
+        return toJson(Map.of("paymentMethod", payment.getPaymentMethod(), "handedAt", payment.getHandedAt().toString(),
+                "note", payment.getPaymentNote() == null ? "" : payment.getPaymentNote()));
+    }
+
+    private PaymentRequestResponse reportLocked(PaymentRequest payment, String actorId, String proofStorageId) {
         PaymentStatus oldStatus = payment.getStatus();
-        Instant now = PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : Instant.now();
+        Instant now = PaymentTimePolicy.reportTime(payment, PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : Instant.now());
 
         payment.setStatus(PaymentStatus.TRANSFER_REPORTED);
         payment.setPayerReportedAt(now);
@@ -536,34 +667,38 @@ public class PaymentRequestService {
             payment.setRejectedReason(null);
         }
 
-        PaymentEvidence evidence = PaymentEvidence.builder()
-                .paymentRequestId(payment.getId())
-                .uploadedBy(actorId)
-                .storageObjectId(proofStorageId)
-                .declaredTransferTime(now)
-                .bankTransactionReference(null)
-                .payerAccountLast4(null)
-                .note(null)
-                .build();
-        paymentEvidenceRepository.save(evidence);
+        saveEvidence(payment, actorId, proofStorageId, payment.getHandedAt() == null ? now : payment.getHandedAt());
 
         PaymentRequest saved = paymentRequestRepository.save(payment);
 
         recordEvent(saved.getId(), PaymentEventType.TRANSFER_REPORTED, oldStatus, PaymentStatus.TRANSFER_REPORTED,
                 actorId, payment.getDirection()==PaymentDirection.LANDLORD_TO_TENANT?"LANDLORD":"TENANT",
-                payment.getDirection()==PaymentDirection.LANDLORD_TO_TENANT?"Chủ nhà đã gửi chứng từ hoàn tiền":"Người thuê đã gửi chứng từ chuyển khoản.", null);
+                payment.getPaymentMethod() == PaymentMethod.CASH ? "Bên trả báo đã giao tiền mặt"
+                        : "Bên trả đã gửi chứng từ chuyển khoản.", handoverAudit(payment));
         if(payment.getType()==PaymentType.DEPOSIT_REFUND) depositRecordRepository.findByRefundPaymentRequestId(saved.getId()).ifPresent(d->{
             d.setStatus(DepositStatus.REFUND_REPORTED); depositRecordRepository.save(d);
         });
 
         notifications.enqueue(saved, com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_TRANSFER_REPORTED, saved.getPayeeId());
-        log.info("Payer [{}] reported transfer for PaymentRequest [{}] with proof [{}]",
-                actorId, paymentRequestId, proofStorageId);
+        log.info("Payment [{}] reported via [{}]", payment.getId(), payment.getPaymentMethod());
         return toResponse(saved, actorId);
     }
 
     @Transactional
     public PaymentRequestResponse confirmReceipt(String paymentRequestId, String actorId) {
+        return confirmReceipt(paymentRequestId, actorId, null);
+    }
+
+    private void requireCurrentReport(PaymentRequest p, Instant expected) {
+        requireUnblocked(p);
+        // Old clients cannot distinguish a replacement report from the original one.
+        if (expected != null ? !expected.equals(p.getPayerReportedAt())
+                : paymentEventRepository.existsByPaymentRequestIdAndEventType(p.getId(), PaymentEventType.RECEIPT_REJECTED))
+            throw new AppException(PaymentErrorCode.PAYMENT_REPORT_CHANGED);
+    }
+
+    @Transactional
+    public PaymentRequestResponse confirmReceipt(String paymentRequestId, String actorId, Instant expectedPayerReportedAt) {
         PaymentRequest payment = lockTransferAction(paymentRequestId);
 
         if (!actorId.equals(payment.getPayeeId())) {
@@ -579,6 +714,7 @@ public class PaymentRequestService {
         if (payment.getStatus() != PaymentStatus.TRANSFER_REPORTED) {
             throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
         }
+        requireCurrentReport(payment, expectedPayerReportedAt);
         return confirmLocked(payment, actorId,
                 payment.getDirection()==PaymentDirection.LANDLORD_TO_TENANT?"TENANT":"LANDLORD",
                 payment.getDirection()==PaymentDirection.LANDLORD_TO_TENANT?"Người thuê xác nhận đã nhận tiền hoàn":"Chủ nhà xác nhận đã nhận đủ tiền");
@@ -599,8 +735,7 @@ public class PaymentRequestService {
                 || payment.getDirection() != PaymentDirection.LANDLORD_TO_TENANT || payment.getPayerReportedAt() == null) return false;
         Instant now = PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : Instant.now();
         if (now.isBefore(payment.getPayerReportedAt().plus(window))) return false;
-        if (payment.getRentalRequestId() != null && disputeCases != null
-                && disputeCases.existsByRentalRequestIdAndActiveKeyIsNotNull(payment.getRentalRequestId())) return false;
+        if (!allowsAutomaticConfirmation(payment)) return false;
         if (!warnedAtLeast(payment, com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_REFUND_AUTO_CONFIRM_SOON,
                 payment.getPayerReportedAt().toString(), now, lead)) return false;
         confirmLocked(payment, "SYSTEM", "SYSTEM", AUTO_CONFIRM_REASON);
@@ -622,8 +757,8 @@ public class PaymentRequestService {
         Instant now = PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : Instant.now();
         Instant autoAt = payment.getPayerReportedAt().plus(window);
         if (now.isBefore(autoAt.minus(lead))) return false;
-        if (payment.getRentalRequestId() != null && disputeCases != null
-                && disputeCases.existsByRentalRequestIdAndActiveKeyIsNotNull(payment.getRentalRequestId())) return false;
+        remindManualCash(payment, now, autoAt);
+        if (!allowsAutomaticConfirmation(payment)) return false;
         return notifications.enqueueOnce(payment, com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_REFUND_AUTO_CONFIRM_SOON,
                 payment.getPayeeId(), payment.getPayerReportedAt().toString());
     }
@@ -636,12 +771,26 @@ public class PaymentRequestService {
 
     static final String RECEIPT_AUTO_CONFIRM_REASON = "Hệ thống tự xác nhận vì bên nhận không phản hồi quá hạn";
 
-    /** Reported, deadline set, not a refund (those use the longer refund window), and no complaint open on the rental. */
+    private void remindManualCash(PaymentRequest p, Instant clock, Instant deadline) {
+        if (p.getStatus()!=PaymentStatus.TRANSFER_REPORTED || p.getPaymentMethod()!=PaymentMethod.CASH
+                || p.getCashProofStorageId()!=null || deadline==null || clock.isBefore(deadline) || blocked(p)) return;
+        notifications.enqueueOnce(p, com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_CASH_RECEIPT_NEEDED,
+                p.getPayeeId(), deadline.toString());
+    }
+
+    // A rejected transfer's proof never qualifies a new cash report.
+    private boolean allowsAutomaticConfirmation(PaymentRequest p) {
+        if (blocked(p)) return false;
+        if (disputeCases != null && disputeCases.hasAdminDecisionSince(p.getId(),
+                p.getPayerReportedAt() == null ? Instant.EPOCH : p.getPayerReportedAt())) return false;
+        return p.getPaymentMethod() != PaymentMethod.CASH || p.getCashProofStorageId() != null
+                && validProof(p, p.getPayerId(), p.getCashProofStorageId());
+    }
+
     private boolean receiptAutoConfirmable(PaymentRequest p) {
         return p.getStatus() == PaymentStatus.TRANSFER_REPORTED && p.getConfirmationDueAt() != null
                 && !AUTO_CONFIRMABLE_REFUNDS.contains(p.getType())
-                && !(p.getRentalRequestId() != null && disputeCases != null
-                    && disputeCases.existsByRentalRequestIdAndActiveKeyIsNotNull(p.getRentalRequestId()));
+                && allowsAutomaticConfirmation(p);
     }
 
     /**
@@ -668,8 +817,9 @@ public class PaymentRequestService {
     @Transactional
     public boolean warnReceiptAutoConfirmSoon(String paymentRequestId, Instant now, Duration lead) {
         PaymentRequest payment = lockTransferAction(paymentRequestId);
-        if (!receiptAutoConfirmable(payment)) return false;
         Instant clock = PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : now, due = payment.getConfirmationDueAt();
+        if (!AUTO_CONFIRMABLE_REFUNDS.contains(payment.getType())) remindManualCash(payment, clock, due);
+        if (!receiptAutoConfirmable(payment)) return false;
         if (clock.isBefore(due.minus(lead))) return false;
         return notifications.enqueueOnce(payment, com.hs.payment.notification.PaymentNotificationWriter.Event.PAYMENT_RECEIPT_AUTO_CONFIRM_SOON,
                 payment.getPayeeId(), due.toString());
@@ -680,6 +830,7 @@ public class PaymentRequestService {
 
     private PaymentRequestResponse confirmLocked(PaymentRequest payment, String actorId, String actorRole, String reason) {
         String paymentRequestId = payment.getId();
+        PaymentStatus previous = payment.getStatus();
         Instant now = PaymentTimePolicy.usesBillingTime(payment) ? businessNow() : Instant.now();
         payment.setStatus(PaymentStatus.CONFIRMED);
         payment.setPayeeConfirmedAt(now);
@@ -712,8 +863,8 @@ public class PaymentRequestService {
             depositRecordRepository.save(record);
         });
 
-        recordEvent(saved.getId(), PaymentEventType.RECEIPT_CONFIRMED, PaymentStatus.TRANSFER_REPORTED,
-                PaymentStatus.CONFIRMED, actorId, actorRole, reason, null);
+        recordEvent(saved.getId(), PaymentEventType.RECEIPT_CONFIRMED, previous,
+                PaymentStatus.CONFIRMED, actorId, actorRole, reason, handoverAudit(saved));
 
         log.info("[{}] CONFIRMED receipt for PaymentRequest [{}]", actorId, paymentRequestId);
         if(receiptService!=null)receiptService.capture(saved);
@@ -739,6 +890,12 @@ public class PaymentRequestService {
 
     @Transactional
     public PaymentRequestResponse rejectReceipt(String paymentRequestId, String actorId, RejectReceiptRequest request) {
+        return rejectReceipt(paymentRequestId, actorId, request, null);
+    }
+
+    @Transactional
+    public PaymentRequestResponse rejectReceipt(String paymentRequestId, String actorId, RejectReceiptRequest request,
+                                                Instant expectedPayerReportedAt) {
         PaymentRequest payment = lockTransferAction(paymentRequestId);
 
         if (!actorId.equals(payment.getPayeeId())) {
@@ -749,6 +906,7 @@ public class PaymentRequestService {
             throw new AppException(PaymentErrorCode.INVALID_PAYMENT_STATUS);
         }
 
+        requireCurrentReport(payment, expectedPayerReportedAt);
         if (request.reason() == null || request.reason().isBlank()) {
             throw new AppException(PaymentErrorCode.REJECTION_REASON_REQUIRED);
         }
@@ -838,6 +996,7 @@ public class PaymentRequestService {
                 .map(t->paymentRequestRepository.findByRentalRequestIdAndType(rentalRequestId,t))
                 .flatMap(Optional::stream).forEach(payment -> {
                     if (payment.getStatus() == PaymentStatus.AWAITING_TRANSFER) {
+                        requireUnblocked(payment);
                         PaymentStatus oldStatus = payment.getStatus();
                         payment.setStatus(PaymentStatus.CANCELLED);
                         payment.setCancelledAt(businessNow());
@@ -868,6 +1027,7 @@ public class PaymentRequestService {
                 .flatMap(Optional::stream).forEach(payment -> {
                     Instant now = businessNow();
                     if (payment.getStatus() == PaymentStatus.AWAITING_TRANSFER) {
+                        requireUnblocked(payment);
                         PaymentStatus oldStatus = payment.getStatus();
                         payment.setStatus(PaymentStatus.EXPIRED);
                         payment.setExpiredAt(now);
@@ -1071,7 +1231,7 @@ public class PaymentRequestService {
             .map(t->paymentRequestRepository.findByRentalRequestIdAndType(rentalRequestId,t))
             .flatMap(Optional::stream).anyMatch(p-> switch(p.getStatus()) {
                 case CONFIRMED,TRANSFER_REPORTED,REJECTED -> true;
-                case AWAITING_TRANSFER -> p.getDueAt()==null || businessNow().isBefore(p.getDueAt());
+                case AWAITING_TRANSFER -> p.getDueAt()==null || businessNow().isBefore(p.getDueAt()) || blocked(p);
                 default -> false;
             });
     }
@@ -1119,7 +1279,7 @@ public class PaymentRequestService {
         PaymentRequest payment = lockMonthlyPayment(invoiceId)
                 .orElseThrow(() -> new IllegalStateException("Monthly payment missing"));
         if (payment.getType() != PaymentType.MONTHLY_RENT || !List.of(PaymentStatus.AWAITING_TRANSFER,
-                PaymentStatus.OVERDUE, PaymentStatus.REJECTED).contains(payment.getStatus())) {
+                PaymentStatus.OVERDUE, PaymentStatus.REJECTED).contains(payment.getStatus()) || blocked(payment)) {
             throw new IllegalStateException("Payment is already reported, disputed or settled");
         }
         Instant previousDue = payment.getDueAt();
@@ -1149,6 +1309,8 @@ public class PaymentRequestService {
 
         List<PaymentEvidenceResponse> evidences = paymentEvidenceRepository
                 .findByPaymentRequestIdOrderByCreatedAtDesc(payment.getId()).stream()
+                .filter(ev -> currentEvidence(payment, ev))
+                .limit(1)
                 .map(ev -> PaymentEvidenceResponse.builder()
                         .id(ev.getId())
                         .uploadedBy(ev.getUploadedBy())
@@ -1161,6 +1323,10 @@ public class PaymentRequestService {
                         .build())
                 .toList();
 
+        boolean paymentBlocked = blocked(payment);
+        boolean actionable = !paymentBlocked && actorId != null && (actorId.equals(payment.getPayerId()) || actorId.equals(payment.getPayeeId()))
+                && canHandOver(payment);
+        boolean cash = payment.getPaymentMethod() == PaymentMethod.CASH && !acceptsReport(payment);
         return PaymentRequestResponse.builder()
                 .id(payment.getId())
                 .rentalRequestId(payment.getRentalRequestId())
@@ -1172,16 +1338,22 @@ public class PaymentRequestService {
                 .type(payment.getType())
                 .direction(payment.getDirection())
                 .status(payment.getStatus())
+                .paymentMethod(payment.getPaymentMethod())
+                .paymentBlocked(paymentBlocked)
+                .canReportCash(actionable && actorId.equals(payment.getPayerId()))
+                .canConfirmDirect(actionable && actorId.equals(payment.getPayeeId()))
+                .handedAt(payment.getHandedAt())
+                .note(payment.getPaymentNote())
                 .currency(payment.getCurrency())
                 .totalAmount(payment.getTotalAmount())
-                .transferReference(payment.getTransferReference())
-                .bankTransactionReference(payment.getBankTransactionReference())
-                .payerBankAccountSnapshot(parseSnapshot(payment.getPayerBankAccountSnapshot()))
-                .payeeBankAccountSnapshot(parseSnapshot(payment.getPayeeBankAccountSnapshot()))
+                .transferReference(cash ? null : payment.getTransferReference())
+                .bankTransactionReference(cash ? null : payment.getBankTransactionReference())
+                .payerBankAccountSnapshot(cash ? null : parseSnapshot(payment.getPayerBankAccountSnapshot()))
+                .payeeBankAccountSnapshot(cash ? null : parseSnapshot(payment.getPayeeBankAccountSnapshot()))
                 .breakdownSnapshot(payment.getBreakdownSnapshot())
                 .excludedChargesSnapshot(payment.getExcludedChargesSnapshot())
-                .qrProvider(payment.getQrProvider())
-                .qrImageUrl(payment.getQrImageUrl())
+                .qrProvider(cash ? null : payment.getQrProvider())
+                .qrImageUrl(cash ? null : payment.getQrImageUrl())
                 .dueAt(payment.getDueAt())
                 .payerReportedAt(payment.getPayerReportedAt())
                 .payeeConfirmedAt(payment.getPayeeConfirmedAt())
@@ -1198,6 +1370,14 @@ public class PaymentRequestService {
                 .createdAt(payment.getCreatedAt())
                 .updatedAt(payment.getUpdatedAt())
                 .build();
+    }
+
+    private boolean currentEvidence(PaymentRequest p, PaymentEvidence ev) {
+        if (p.getPaymentMethod() == PaymentMethod.CASH)
+            return p.getCashProofStorageId() != null && p.getCashProofStorageId().equals(ev.getStorageObjectId());
+        if (p.getPayerReportedAt() != null)
+            return p.getPayerReportedAt().equals(ev.getDeclaredTransferTime()) && p.getPayerId().equals(ev.getUploadedBy());
+        return p.getHandedAt() != null && p.getHandedAt().equals(ev.getDeclaredTransferTime()) && p.getPayeeId().equals(ev.getUploadedBy());
     }
 
     private void recordEvent(

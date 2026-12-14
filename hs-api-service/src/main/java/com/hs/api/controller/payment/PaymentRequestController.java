@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 
@@ -36,9 +37,7 @@ public class PaymentRequestController {
     @GetMapping("/{id}")
     public ApiResponse<PaymentRequestResponse> getPaymentRequest(@PathVariable String id) {
         String actorId = requireUserId();
-        PaymentRequestResponse payment = paymentRequestService.getPaymentRequest(id, actorId);
-        if (payment.type() == PaymentType.MONTHLY_RENT && payment.contractId() != null)
-            monthlyBillingService.syncContract(payment.contractId());
+        syncInvoice(id, actorId);
         return ApiResponse.<PaymentRequestResponse>builder()
                 .result(paymentRequestService.getPaymentRequest(id, actorId))
                 .build();
@@ -64,32 +63,60 @@ public class PaymentRequestController {
             @PathVariable String id,
             @RequestBody @Valid ReportTransferRequest request) {
         String actorId = requireUserId();
-        PaymentRequestResponse payment = paymentRequestService.getPaymentRequest(id, actorId);
-        if (payment.type() == PaymentType.MONTHLY_RENT && payment.contractId() != null)
-            monthlyBillingService.syncContract(payment.contractId());
+        syncInvoice(id, actorId);
         return ApiResponse.<PaymentRequestResponse>builder()
-                .message("Đã ghi nhận khai báo chuyển khoản. Đang chờ chủ nhà xác nhận.")
+                .message("Đã ghi nhận khai báo chuyển khoản. Đang chờ người nhận xác nhận.")
                 .result(paymentRequestService.reportTransfer(id, actorId, request))
                 .build();
     }
 
+    private void syncInvoice(String id, String actorId) {
+        PaymentRequestResponse payment = paymentRequestService.getPaymentRequest(id, actorId);
+        if (payment.type() == PaymentType.MONTHLY_RENT && payment.contractId() != null)
+            monthlyBillingService.syncContract(payment.contractId());
+    }
+
+    @PostMapping("/{id}/report-cash")
+    public ApiResponse<PaymentRequestResponse> reportCash(@PathVariable String id,
+            @RequestBody @Valid PaymentHandoverRequest request) {
+        String actorId = requireUserId();
+        syncInvoice(id, actorId);
+        return ApiResponse.<PaymentRequestResponse>builder()
+                .message("Đã báo giao tiền mặt. Đang chờ người nhận xác nhận.")
+                .result(paymentRequestService.reportCash(id, actorId, request))
+                .build();
+    }
+
+    @PostMapping("/{id}/confirm-direct")
+    public ApiResponse<PaymentRequestResponse> confirmDirect(@PathVariable String id,
+            @RequestBody @Valid PaymentHandoverRequest request) {
+        String actorId = requireUserId();
+        syncInvoice(id, actorId);
+        return ApiResponse.<PaymentRequestResponse>builder()
+                .message("Bạn đã xác nhận nhận đủ tiền.")
+                .result(paymentRequestService.confirmDirect(id, actorId, request))
+                .build();
+    }
+
     @PostMapping("/{id}/confirm-receipt")
-    public ApiResponse<PaymentRequestResponse> confirmReceipt(@PathVariable String id) {
+    public ApiResponse<PaymentRequestResponse> confirmReceipt(@PathVariable String id,
+            @RequestParam(required = false) Instant expectedPayerReportedAt) {
         String actorId = requireUserId();
         return ApiResponse.<PaymentRequestResponse>builder()
                 .message("Bạn đã xác nhận nhận đủ tiền.")
-                .result(paymentRequestService.confirmReceipt(id, actorId))
+                .result(paymentRequestService.confirmReceipt(id, actorId, expectedPayerReportedAt))
                 .build();
     }
 
     @PostMapping("/{id}/reject-receipt")
     public ApiResponse<PaymentRequestResponse> rejectReceipt(
             @PathVariable String id,
+            @RequestParam(required = false) Instant expectedPayerReportedAt,
             @RequestBody @Valid RejectReceiptRequest request) {
         String actorId = requireUserId();
         return ApiResponse.<PaymentRequestResponse>builder()
                 .message("Đã từ chối xác nhận thanh toán.")
-                .result(paymentRequestService.rejectReceipt(id, actorId, request))
+                .result(paymentRequestService.rejectReceipt(id, actorId, request, expectedPayerReportedAt))
                 .build();
     }
 

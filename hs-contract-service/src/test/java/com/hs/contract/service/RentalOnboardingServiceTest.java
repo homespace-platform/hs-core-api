@@ -488,17 +488,23 @@ class RentalOnboardingServiceTest {
         var p=rent(PaymentStatus.REJECTED);
         when(payments.findById("rent")).thenReturn(Optional.of(p));
         rental.setHoldExpiresAt(now.plusSeconds(60));
-        service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(false,"Chưa nhận được tiền chuyển"));
+        service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(false,"Chưa nhận được tiền chuyển",null));
         assertEquals(now.plusSeconds(86400),rental.getHoldExpiresAt());
         verify(notifications,times(1)).enqueue(rental,com.hs.listing.notification.RentalRequestNotificationWriter.Event.RENTAL_HOLD_EXTENDED,com.hs.listing.notification.RentalRequestNotificationWriter.Side.RENTER);
         p.setStatus(PaymentStatus.REJECTED); // same clock instant: reopening again yields the same deadline
-        service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(false,"Vẫn chưa nhận được tiền"));
+        service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(false,"Vẫn chưa nhận được tiền",null));
         verify(notifications,times(1)).enqueue(any(),eq(com.hs.listing.notification.RentalRequestNotificationWriter.Event.RENTAL_HOLD_EXTENDED),any());
     }
     @Test void receiptVerifiedOrDeniedReviewSendsNoRentalNotification() {
         var p=rent(PaymentStatus.REJECTED);when(payments.findById("rent")).thenReturn(Optional.of(p));
-        service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(true,"Đã nhận đủ tiền chuyển"));
-        assertThrows(AppException.class,()->service.resolveReview("rental","rent","tenant",new RentalOnboardingService.ReviewDecision(false,"Không phải chủ nhà")));
+        var cash=new RentalOnboardingService.ReviewDecision(true,"Đã nhận đủ tiền mặt",PaymentMethod.CASH);
+        assertThrows(AppException.class,()->service.resolveReview("rental","rent","owner",new RentalOnboardingService.ReviewDecision(true,"Đã nhận đủ tiền",null)));
+        when(paymentService.blocked(p)).thenReturn(true);
+        assertThrows(AppException.class,()->service.resolveReview("rental","rent","owner",cash));
+        when(paymentService.blocked(p)).thenReturn(false);
+        service.resolveReview("rental","rent","owner",cash);
+        verify(paymentService).confirmLateReceipt(p,"owner",PaymentMethod.CASH);
+        assertThrows(AppException.class,()->service.resolveReview("rental","rent","tenant",new RentalOnboardingService.ReviewDecision(false,"Không phải chủ nhà",null)));
         verifyNoInteractions(notifications);
     }
 
