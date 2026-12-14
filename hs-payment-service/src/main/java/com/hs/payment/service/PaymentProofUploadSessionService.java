@@ -172,19 +172,11 @@ public class PaymentProofUploadSessionService {
         UploadSessionEvidenceResponse evidenceResponse = null;
         if ((session.getStatus() == UploadSessionStatus.UPLOADED || session.getStatus() == UploadSessionStatus.CONSUMED)
                 && session.getStorageId() != null) {
-            String previewUrl = null;
-            try {
-                previewUrl = storageService.createViewUrl(session.getStorageId()).url();
-            } catch (Exception e) {
-                log.warn("Unable to generate preview URL for storageId [{}]: {}", session.getStorageId(), e.getMessage());
-            }
-
             evidenceResponse = UploadSessionEvidenceResponse.builder()
                     .storageId(session.getStorageId())
                     .originalFileName(session.getOriginalFileName())
                     .contentType(session.getContentType())
                     .fileSize(session.getFileSize())
-                    .previewUrl(previewUrl)
                     .build();
         }
 

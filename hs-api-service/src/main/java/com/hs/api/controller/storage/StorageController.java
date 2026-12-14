@@ -13,6 +13,8 @@ import com.hs.storage.model.constant.StoragePurpose;
 import com.hs.storage.model.constant.StorageStatus;
 import com.hs.storage.service.StorageService;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
@@ -65,6 +67,21 @@ public class StorageController {
         return ApiResponse.<StorageUrlResponse>builder()
                 .result(storageService.createViewUrl(storageId))
                 .build();
+    }
+
+    @GetMapping("/{storageId}/preview")
+    public void preview(@PathVariable String storageId, HttpServletResponse response) throws IOException {
+        writePreview(storageService.openPreview(storageId, false), response);
+    }
+
+    public static void writePreview(StorageService.Preview file, HttpServletResponse response) throws IOException {
+        try (var stream = file.stream()) {
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentType(file.contentType());
+            response.setContentLengthLong(file.size());
+            stream.transferTo(response.getOutputStream());
+        }
     }
 
     @GetMapping("/{storageId}/download-url")

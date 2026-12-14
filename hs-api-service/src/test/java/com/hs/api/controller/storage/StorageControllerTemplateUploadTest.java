@@ -26,6 +26,19 @@ class StorageControllerTemplateUploadTest {
 
     @AfterEach void clear() { UserContextHolder.clear(); SecurityContextHolder.clearContext(); }
 
+    @Test
+    void previewStreamsPrivateContentWithoutRedirect() throws Exception {
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        byte[] data = {1, 2, 3};
+        org.mockito.Mockito.when(service.openPreview("proof", false)).thenReturn(
+                new StorageService.Preview("image/png", data.length, new java.io.ByteArrayInputStream(data)));
+        controller.preview("proof", response);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(data, response.getContentAsByteArray());
+        org.junit.jupiter.api.Assertions.assertEquals("private, no-store", response.getHeader("Cache-Control"));
+        org.junit.jupiter.api.Assertions.assertEquals("image/png", response.getContentType());
+        org.junit.jupiter.api.Assertions.assertNull(response.getRedirectedUrl());
+    }
+
     private void login(String... authorities) {
         UserContextHolder.set(new UserContext("actor", null));
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(

@@ -257,6 +257,39 @@ public class StorageServiceImpl implements StorageService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Preview openPreview(String storageId, boolean admin) {
+        if (admin) CurrentUser.requireAdminWith(Permissions.STORAGE_VIEW);
+        StorageObject object = admin ? findReadyForAuthorizedCaller(storageId) : getAccessibleReadyObject(storageId);
+        requireDirectAccessAllowed(object);
+        String type = object.getContentType();
+        boolean allowed = switch (object.getPurpose()) {
+            case PAYMENT_PROOF -> IMAGE_TYPES.contains(type) || "application/pdf".equals(type) || "video/mp4".equals(type);
+            case GENERAL -> Set.of("RENTAL_COMPLAINT_EVIDENCE", "CONTRACT_AMENDMENT_EVIDENCE",
+                    "CONTRACT_CLOSURE_EVIDENCE").contains(java.util.Objects.toString(object.getReferenceType(), ""))
+                    && (IMAGE_TYPES.contains(type) || "application/pdf".equals(type));
+            case CONTRACT_DOCUMENT -> "application/pdf".equals(type);
+            default -> false;
+        };
+        if (!allowed || object.getVisibility() != StorageVisibility.PRIVATE) {
+            throw new AppException(StorageErrorCode.STORAGE_ACCESS_DENIED);
+        }
+        validateFile(object.getPurpose(), type, object.getSizeBytes());
+        var request = GetObjectRequest.builder().bucket(object.getBucketName()).key(object.getObjectKey())
+                .versionId(object.getS3VersionId()).build();
+        try {
+            var input = s3Client.getObject(request);
+            if (!object.getSizeBytes().equals(input.response().contentLength())) {
+                input.abort();
+                throw new AppException(StorageErrorCode.STORAGE_PROVIDER_ERROR);
+            }
+            return new Preview(type, object.getSizeBytes(), input);
+        } catch (software.amazon.awssdk.core.exception.SdkException failure) {
+            throw new AppException(StorageErrorCode.STORAGE_PROVIDER_ERROR);
+        }
+    }
+
+    @Override
     @Transactional(readOnly = true, noRollbackFor = AppException.class)
     public StorageUrlResponse createDownloadUrl(String storageId) {
         return createGetUrl(getAccessibleReadyObject(storageId), false);

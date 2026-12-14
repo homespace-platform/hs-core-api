@@ -34,6 +34,10 @@ public interface StorageService {
 
     StorageUrlResponse createViewUrl(String storageId);
 
+    record Preview(String contentType, long size, java.io.InputStream stream) {}
+
+    Preview openPreview(String storageId, boolean admin);
+
     StorageUrlResponse createDownloadUrl(String storageId);
 
     String getOwnedPublicUrl(String storageId, StoragePurpose expectedPurpose);

@@ -391,6 +391,13 @@ class PaymentProofUploadSessionServiceTest {
         assertEquals("sess-1", res.sessionId());
         assertEquals(UploadSessionStatus.CREATED, res.status());
 
+        session.setStatus(UploadSessionStatus.UPLOADED);
+        session.setStorageId("proof");
+        var evidence = sessionService.getSessionStatus("pay-123", "sess-1", "tenant-1").evidence();
+        assertEquals("proof", evidence.storageId());
+        assertNull(evidence.previewUrl());
+        verify(storageService, never()).createViewUrl("proof");
+
         // Other user cannot view
         AppException ex = assertThrows(AppException.class, () ->
                 sessionService.getSessionStatus("pay-123", "sess-1", "hacker-user"));

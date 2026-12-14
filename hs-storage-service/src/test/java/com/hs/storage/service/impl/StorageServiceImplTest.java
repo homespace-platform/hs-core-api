@@ -105,6 +105,51 @@ class StorageServiceImplTest {
     }
 
     @Test
+    void previewStreamsPinnedEvidenceWithoutSigningLinks() throws Exception {
+        var file = privateObjectOf("test-user-id");
+        file.setPurpose(StoragePurpose.PAYMENT_PROOF);
+        file.setSizeBytes(3L);
+        file.setS3VersionId("v1");
+        var request = software.amazon.awssdk.services.s3.model.GetObjectRequest.builder()
+                .bucket("b").key("k").versionId("v1").build();
+        when(s3Client.getObject(request)).thenReturn(new software.amazon.awssdk.core.ResponseInputStream<>(
+                software.amazon.awssdk.services.s3.model.GetObjectResponse.builder().contentLength(3L).build(),
+                new java.io.ByteArrayInputStream(new byte[]{1,2,3})));
+        var preview = storageService.openPreview("kyc", false);
+        assertEquals("image/png", preview.contentType());
+        try (var stream = preview.stream()) {
+            assertArrayEquals(new byte[]{1,2,3}, stream.readAllBytes());
+        }
+        verifyNoInteractions(presigner);
+    }
+
+    @Test
+    void previewDoesNotBypassAclStatusOrVerifiedAccess() {
+        var file = privateObjectOf("another");
+        file.setPurpose(StoragePurpose.GENERAL);
+        file.setReferenceType("RENTAL_COMPLAINT_EVIDENCE");
+        file.setSizeBytes(3L);
+        authenticateAs("ADMIN");
+        try {
+            assertThrows(AppException.class, () -> storageService.openPreview("kyc", false));
+            assertThrows(AppException.class, () -> storageService.openPreview("kyc", true));
+            authenticateAs("ADMIN", "STORAGE_VIEW");
+            file.setStatus(StorageStatus.DELETED);
+            assertThrows(AppException.class, () -> storageService.openPreview("kyc", true));
+            file.setStatus(StorageStatus.READY);
+            var checker = mock(com.hs.storage.service.StorageAccessChecker.class);
+            storageService.setAccessCheckers(java.util.List.of(checker));
+            when(checker.requiresVerifiedAccess(file)).thenReturn(true);
+            when(checker.canAccess("test-user-id", file)).thenReturn(true);
+            assertThrows(AppException.class, () -> storageService.openPreview("kyc", false));
+            assertThrows(AppException.class, () -> storageService.openPreview("kyc", true));
+            verifyNoInteractions(s3Client, presigner);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     void adminUsesUserPathsAsNormalUser_cannotReadOrChangeOthersPrivateObject() {
         authenticateAs("ADMIN", "STORAGE_VIEW");
         try {
