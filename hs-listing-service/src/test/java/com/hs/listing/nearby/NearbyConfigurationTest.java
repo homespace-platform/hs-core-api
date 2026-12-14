@@ -24,8 +24,8 @@ class NearbyConfigurationTest {
         // Offline fixture: never load the developer's .env or system credentials.
         properties.setProperty("MAP_TOMTOM_API_KEY", "offline-test-only");
         properties.setProperty("NEARBY_SYNC_ENABLED", "false");
-        properties.setProperty("NEARBY_POLL_DELAY_MS", "5000");
-        properties.setProperty("NEARBY_REQUESTS_PER_MINUTE", "40");
+        properties.setProperty("NEARBY_REQUESTS_PER_DAY", "4000");
+        properties.setProperty("NEARBY_REQUESTS_PER_MONTH", "40000");
         return properties;
     }
 
@@ -39,6 +39,17 @@ class NearbyConfigurationTest {
     }
 
     static NearbySettings configured() { return configured(properties()); }
+
+    @Test void dailyAndMonthlyBudgetsComeFromEnvironmentWhilePollingAndMinuteLimitStayFixed() {
+        Properties input = properties();
+        input.setProperty("NEARBY_REQUESTS_PER_DAY", "1234");
+        input.setProperty("NEARBY_REQUESTS_PER_MONTH", "23456");
+        NearbySettings settings = configured(input);
+        assertEquals(1234, settings.getRequestsPerDay());
+        assertEquals(23456, settings.getRequestsPerMonth());
+        assertEquals(40, settings.getRequestsPerMinute());
+        assertEquals("5000", input.getProperty("nearby.poll-delay-ms"));
+    }
 
     private static NearbySettings configured(Properties properties) {
         try (var context = new AnnotationConfigApplicationContext()) {
