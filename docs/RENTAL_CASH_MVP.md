@@ -13,6 +13,8 @@ Dùng riêng tài khoản chủ nhà, người thuê và Admin. Chỉ dùng hồ
 5. Admin tiếp nhận. Ghi nhận kết luận thông thường giữ quy trình hai lượt. Chỉ chọn bên thắng khi có đủ căn cứ và hợp đồng thuê còn hiệu lực. Đây là kết luận cuối. Chỉ bên thắng có lựa chọn tiếp tục hoặc chấm dứt trong 7 ngày từ kết luận. Sau hạn, hợp đồng tiếp tục theo thời hạn cũ, cọc giữ nguyên và vụ việc sau có thể được phân xử.
 6. Thử chấm dứt trên hai hồ sơ riêng. Khi chủ nhà thắng, kiểm tra phần cọc đang giữ chuyển thành đã giữ lại. Khi người thuê thắng, kiểm tra khoản hoàn cọc từ chủ nhà cho người thuê. Người thuê có thể xác nhận nhận đủ tiền mặt trước. Kiểm tra hợp đồng thuê, hợp đồng cọc, lịch sử, số dư và trạng thái phòng. Chủ nhà chỉ xác nhận bàn giao khi nhà đã trống và đã nhận chìa khóa.
 
+Khi người thuê thắng và chọn chấm dứt, khoản hoàn trả toàn bộ cọc còn giữ được liên kết trực tiếp với quyết định này. Kiểm tra cả tiền mặt và chuyển khoản. Chỉ lập biên nhận khi khoản hoàn được xác nhận. Kiểm tra thông báo cho chủ nhà, mã biên nhận, phương thức và số tiền trên PDF. Bấm lại không tạo thêm chứng từ. Khoản hoàn cọc theo quyết toán thông thường vẫn yêu cầu hồ sơ quyết toán khớp với khoản tiền.
+
 ## Các khoản cần thử
 
 | Khoản | Bên trả | Bên nhận |
@@ -37,6 +39,8 @@ Mỗi lần xác nhận áp dụng cho toàn bộ số tiền hiện hành. Nế
 | Có bằng chứng hợp lệ và người nhận im lặng | Giữ cơ chế cảnh báo trước khi tự xác nhận. Mặc định 24 giờ với khoản thường và 72 giờ với hoàn cọc hoặc hoàn tiền ban đầu. Cần đủ thời gian cảnh báo và không bị chặn bởi khiếu nại. |
 | Đã giao tiền nhưng hết hạn đầu kỳ | Nếu yêu cầu vẫn được chấp thuận và cho phép kiểm tra, chủ nhà chọn xác nhận đã nhận đủ, chọn đúng phương thức thực nhận và ghi lý do. Nếu không còn thao tác, giữ chứng cứ và dùng hồ sơ khiếu nại. Không trả lần hai. |
 | Đang khiếu nại một khoản | Dừng báo trả, xác nhận, từ chối, phí trễ và chuyển nợ của đúng khoản đó. Hóa đơn độc lập vẫn phát hành. Sau khi đóng, không thu bù phí những ngày tranh chấp. |
+| Một bên tự đóng hồ sơ sau kết luận lần đầu của Admin | Bên nhận kiểm tra rồi xác nhận hoặc từ chối lần báo còn chờ lúc kết luận. Dù đã gửi cảnh báo trước đó, hệ thống không tự xác nhận lần báo này. Sau khi bị từ chối, lần báo mới được xét theo thời hạn và chứng từ riêng. |
+| Mở lại cùng hồ sơ thanh toán | Chỉ loại thời gian từng lượt khiếu nại đang mở khỏi phép tính phí chậm. Khoảng giữa hai lượt vẫn tính theo điều khoản cũ, giữ nguyên trần phí của hóa đơn. |
 | Admin phân xử khoản đã báo trả | Bên nhận tự kiểm tra và xác nhận hoặc từ chối lần báo còn chờ. Lần báo mới sau khi bị từ chối có thời hạn riêng. Không sửa biên nhận đã chốt. |
 | Mở nhiều thiết bị | Thử từ chối ở máy thứ nhất rồi báo lại. Máy thứ hai phải tải lại trước khi quyết định lần mới. Chỉ trình bày bằng chứng của lần hiện tại. |
 | Đề nghị dừng hoặc bật lại | Bên kia phải đồng ý. Hạn phản hồi 48 giờ, sau đó nhắc và cho thêm 48 giờ trước khi vào danh sách Admin. Im lặng không được tính là đồng ý. |

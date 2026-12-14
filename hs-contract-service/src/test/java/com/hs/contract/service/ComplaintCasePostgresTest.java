@@ -16,6 +16,8 @@ import com.hs.listing.service.*;
 import com.hs.payment.dto.*;
 import com.hs.payment.model.*;
 import com.hs.payment.model.constant.*;
+import com.hs.payment.receipt.PaymentReceiptRepository;
+import com.hs.payment.receipt.PaymentReceiptService;
 import com.hs.payment.repository.*;
 import com.hs.payment.service.*;
 import com.hs.payment.service.qr.VietQrProvider;
@@ -60,6 +62,7 @@ import static org.mockito.ArgumentMatchers.*;
 @Import({com.hs.contract.notification.AgreementSigningNotificationWriter.class,com.hs.contract.notification.RenewalNotificationWriter.class,com.hs.contract.notification.TerminationNotificationWriter.class,com.hs.contract.notification.InvoiceNotificationWriter.class,com.hs.listing.notification.RentalRequestNotificationWriter.class,com.hs.payment.notification.PaymentNotificationWriter.class,LeaseManagementService.class,ContractLifecycleService.class,PaymentRequestService.class,DepositLedgerService.class,ComplaintCaseService.class,ComplaintEvidenceAccessChecker.class})
 class ComplaintCasePostgresTest {
     @SpringBootConfiguration @EntityScan("com.hs")
+    @Import({PaymentReceiptService.class, ContractPaymentReceiptContext.class})
     @EnableJpaRepositories(basePackageClasses={com.hs.contract.notification.ContractNotificationOutboxRepository.class,com.hs.listing.notification.RentalRequestNotificationOutboxRepository.class,com.hs.payment.notification.PaymentNotificationOutboxRepository.class, com.hs.payment.receipt.PaymentReceiptRepository.class,ContractRepository.class,RentalRequestRepository.class,PaymentRequestRepository.class,StorageObjectRepository.class})
     @EnableJpaAuditing static class Config {
         @Bean ObjectMapper mapper(){return new ObjectMapper().findAndRegisterModules();}
@@ -82,6 +85,11 @@ class ComplaintCasePostgresTest {
     @MockitoBean VietQrProvider qr;
     @MockitoBean TransferReferenceGenerator references;
     @MockitoBean PaymentProofUploadSessionService uploadSessions;
+    @MockitoBean com.hs.user.repository.UserRepository users;
+    @MockitoBean com.hs.storage.service.StorageService storageService;
+    @Autowired com.hs.payment.notification.PaymentNotificationOutboxRepository paymentNotices;
+    @Autowired PaymentReceiptRepository receipts;
+    @Autowired ObjectMapper mapper;
     @Autowired ContractLifecycleService service;
     @Autowired LeaseManagementService management;
     @Autowired ComplaintCaseService complaints;
@@ -153,6 +161,39 @@ class ComplaintCasePostgresTest {
         assertTrue(complaints.attention("admin",1).stream().anyMatch(row->row.reference().equals(c.id())));
     }
 
+    @Test void partyClosingFollowUpCannotRestoreAutomaticConfirmationOfReviewedPayment() {
+        var payment=paymentRepo.findByRentalRequestIdAndType(rentalId,PaymentType.RESERVATION_DEPOSIT).orElseThrow();
+        var reportedAt=time.now().minusSeconds(1);
+        var closed=adminConclusion(complaints.open(rentalId,"tenant",new ComplaintOpen(ComplaintCategory.PAYMENT,
+                "Kiểm tra khoản thanh toán đang chờ xác nhận",null,false,payment.getId())));
+        assertFalse(cases.existsBlockingPayment(rentalId,payment.getId()));
+        assertTrue(cases.hasAdminDecisionSince(payment.getId(),reportedAt));
+        var replacement=time.now().plusSeconds(1);
+        time.instant=time.now().plus(Duration.ofDays(1));
+        var reopened=complaints.act(closed.id(),"owner","REOPEN",action(closed));
+        complaints.act(reopened.id(),"owner","WITHDRAW",action(reopened));
+        assertTrue(cases.hasAdminDecisionSince(payment.getId(),reportedAt));
+        assertFalse(cases.hasAdminDecisionSince(payment.getId(),replacement));
+    }
+
+    @Test void reopeningPaymentComplaintKeepsClosedDaysOutsideTheFeePause() {
+        var payment=paymentRepo.findByRentalRequestIdAndType(rentalId,PaymentType.RESERVATION_DEPOSIT).orElseThrow();
+        var c=complaints.open(rentalId,"tenant",new ComplaintOpen(ComplaintCategory.PAYMENT,
+                "Kiểm tra khoảng thời gian khiếu nại thanh toán",null,false,payment.getId()));
+        time.instant=time.now().plus(Duration.ofDays(2));
+        c=complaints.act(c.id(),"tenant","CLOSE",action(c));
+        time.instant=time.now().plus(Duration.ofDays(5));
+        c=complaints.act(c.id(),"owner","REOPEN",action(c));
+        time.instant=time.now().plus(Duration.ofDays(2));
+        complaints.act(c.id(),"owner","WITHDRAW",action(c));
+        assertFalse(cases.hasAdminDecisionSince(payment.getId(),Instant.EPOCH));
+        var end=time.now();
+        assertEquals(List.of(
+                new PaymentRequestService.DisputePeriod(end.minus(Duration.ofDays(9)),end.minus(Duration.ofDays(7))),
+                new PaymentRequestService.DisputePeriod(end.minus(Duration.ofDays(2)),end)),
+                payments.paymentDisputes(payment.getId()));
+    }
+
     @Test void adminDecisionOnlyDisablesAutomaticConfirmationOfTheReviewedReport() {
         var payment=paymentRepo.findByRentalRequestIdAndType(rentalId,PaymentType.RESERVATION_DEPOSIT).orElseThrow();
         var pending=claim(escalate(complaints.open(rentalId,"tenant",new ComplaintOpen(ComplaintCategory.PAYMENT,
@@ -172,7 +213,8 @@ class ComplaintCasePostgresTest {
         assertTrue(management.get(id,"tenant").actions().contains("TERMINATE"));
     }
 
-    @Test void adjudicatedRefundCanBeAcknowledgedDirectlyInCashAndCannotBePaidTwice() {
+    @ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(PaymentMethod.class)
+    void adjudicatedRefundCanBeAcknowledgedDirectlyAndCannotBePaidTwice(PaymentMethod method) throws Exception {
         var pending=claim(escalate(open(ComplaintCategory.TERMS)));
         var closed=complaints.adminAct(pending.id(),"admin","DECIDE",new ComplaintAction(pending.revision(),
                 "Chứng cứ cho thấy người thuê có căn cứ khiếu nại",List.of(),"TENANT_FAVORED",null,null));
@@ -184,11 +226,26 @@ class ComplaintCasePostgresTest {
         assertEquals(ContractStatus.TERMINATED,contracts.findById(id).orElseThrow().getStatus());
         assertThrows(AppException.class,()->management.act(id,"tenant","TERMINATE",choice));
         assertEquals(DepositStatus.REFUND_DUE,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());
-        var handover=new com.hs.payment.dto.PaymentHandoverRequest(principal,Instant.now(),null,null,
-                com.hs.payment.model.constant.PaymentMethod.CASH);
+        var handover=new PaymentHandoverRequest(principal,Instant.now(),null,null,method);
         assertThrows(AppException.class,()->payments.confirmDirect(after.refundPaymentId(),"owner",handover));
+        assertTrue(receipts.findByPaymentRequestId(after.refundPaymentId()).isEmpty());
         payments.confirmDirect(after.refundPaymentId(),"tenant",handover);
+        var receipt=receipts.findByPaymentRequestId(after.refundPaymentId()).orElseThrow();
+        var snapshot=mapper.readTree(receipt.getSnapshotJson());
+        assertEquals(method.name(),snapshot.path("paymentMethod").asText());
+        var settlement=snapshot.path("context").path("settlement");
+        assertEquals(0,principal.compareTo(settlement.path("depositAmount").decimalValue()));
+        assertTrue(settlement.path("deductions").isArray() && settlement.path("deductions").isEmpty());
         payments.confirmDirect(after.refundPaymentId(),"tenant",handover);
+        assertEquals(receipt.getId(),receipts.findByPaymentRequestId(after.refundPaymentId()).orElseThrow().getId());
+        var notices=paymentNotices.findAll().stream()
+                .filter(n -> after.refundPaymentId().equals(n.getPaymentId()) && n.getPayload().contains("PAYMENT_RECEIPT_CONFIRMED"))
+                .toList();
+        assertEquals(1,notices.size());
+        var payload=mapper.readTree(notices.getFirst().getPayload());
+        assertEquals("owner",payload.at("/recipients/0").asText());
+        assertEquals(receipt.getId(),payload.at("/data/receiptId").asText());
+        assertEquals(method.name(),payload.at("/data/paymentMethod").asText());
         assertEquals(DepositStatus.REFUNDED,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());
         assertEquals(PaymentStatus.CONFIRMED,paymentRepo.findById(after.refundPaymentId()).orElseThrow().getStatus());
         assertEquals(List.of("HANDOVER"),management.get(id,"owner").actions());

@@ -24,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -516,8 +518,32 @@ public class PaymentRequestService {
         return disputeCases != null && disputeCases.existsBlockingPayment(p.getRentalRequestId(), p.getId());
     }
 
-    public List<DisputeCase> paymentDisputes(String paymentId) {
-        return disputeCases.findByDisputedPaymentIdOrderByOpenedAtAsc(paymentId);
+    public record DisputePeriod(Instant openedAt, Instant resolvedAt) {}
+
+    public List<DisputePeriod> paymentDisputes(String paymentId) {
+        var cases = disputeCases.findByDisputedPaymentIdOrderByOpenedAtAsc(paymentId);
+        if (cases.isEmpty()) return List.of();
+        var transitions = disputeCases.paymentRoundTransitions(paymentId).stream()
+                .collect(Collectors.groupingBy(DisputeCaseEvent::getCaseId));
+        var periods = new ArrayList<DisputePeriod>();
+        for (var dispute : cases) {
+            if (dispute.getResolvedAt() == null) continue; // Active complaints already freeze billing.
+            Instant start = dispute.getOpenedAt();
+            Instant closed = null;
+            // Only split on a recorded close/reopen pair. Older cases may have no events.
+            for (var event : transitions.getOrDefault(dispute.getId(), List.of())) {
+                if (!"REOPEN".equals(event.getAction())) {
+                    closed = event.getOccurredAt();
+                } else if (closed != null) {
+                    periods.add(new DisputePeriod(start, closed));
+                    start = event.getOccurredAt();
+                    closed = null;
+                }
+            }
+            periods.add(new DisputePeriod(start, dispute.getResolvedAt()));
+        }
+        periods.sort(Comparator.comparing(DisputePeriod::openedAt));
+        return periods;
     }
 
     private void requireUnblocked(PaymentRequest p) {

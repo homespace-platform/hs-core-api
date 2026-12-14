@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hs.contract.repository.*;
 import com.hs.contract.dto.billing.ClosureDeduction;
+import com.hs.contract.model.constant.ContractStatus;
 import com.hs.contract.service.engine.VietnameseCurrencyTextConverter;
 import com.hs.listing.repository.RentalRequestRepository;
 import com.hs.payment.model.PaymentRequest;
@@ -96,8 +97,19 @@ public class ContractPaymentReceiptContext implements PaymentReceiptContextProvi
               + rental.getMoveInDate().plusMonths(1).format(format);
     PaymentReceiptSnapshot.Settlement settlement = null;
     var closure = p.getType() == PaymentType.DEPOSIT_REFUND
-        ? closures.findByRefundPaymentId(p.getId()).orElseThrow(() -> new IllegalStateException("Missing settlement for deposit refund receipt"))
+        ? closures.findByRefundPaymentId(p.getId()).orElse(null)
         : p.getType() == PaymentType.OTHER_CHARGE ? closures.findByBalancePaymentId(p.getId()).orElse(null) : null;
+    if (p.getType() == PaymentType.DEPOSIT_REFUND && closure == null) {
+      // A tenant who terminates after winning receives the entire remaining deposit, without a closure proposal.
+      var decision = c == null ? null : c.getManagement();
+      if (!refund || decision == null || c.getStatus() != ContractStatus.TERMINATED
+          || !Objects.equals(c.getRentalRequestId(), p.getRentalRequestId())
+          || !"TENANT".equals(decision.getLeaseWinner())
+          || !"TERMINATE".equals(decision.getWinnerChoice())
+          || p.getId() == null || !p.getId().equals(decision.getDecisionRefundId()))
+        throw new IllegalStateException("Missing settlement for deposit refund receipt");
+      settlement = new PaymentReceiptSnapshot.Settlement(p.getTotalAmount(), List.of());
+    }
     if (closure != null) {
       List<ClosureDeduction> deductions;
       try {

@@ -72,6 +72,7 @@ class RentalWorkflowPostgresTest {
         registry.add("spring.datasource.password",()->legacy?"hs_workflow_test":System.getenv("HS_TEST_PG_PASSWORD"));
     }
     @SpringBootConfiguration @EntityScan("com.hs")
+    @Import(LeaseBillingPolicy.class)
     @EnableJpaRepositories(basePackageClasses={com.hs.contract.notification.ContractNotificationOutboxRepository.class,com.hs.listing.notification.RentalRequestNotificationOutboxRepository.class,com.hs.payment.notification.PaymentNotificationOutboxRepository.class,com.hs.payment.receipt.PaymentReceiptRepository.class,ContractRepository.class,RentalRequestRepository.class,PaymentRequestRepository.class,StorageObjectRepository.class,com.hs.contract.deposit.DepositAgreementRepository.class})
     @EnableJpaAuditing static class Config {
         @Bean ObjectMapper mapper(){return new ObjectMapper().findAndRegisterModules();}
@@ -602,12 +603,12 @@ class RentalWorkflowPostgresTest {
         assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner"),terminationEvents());
         assertThrows(AppException.class,()->termination.act(rentalId,"tenant","ACCEPT",action(p.revision())));
         var agreed=agreeEarly(p);assertEquals("AGREED",agreed.status());
-        assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner"),terminationEvents());
+        assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner","TERMINATION_APPROVED:tenant"),terminationEvents());
         var c=contracts.findById(id).orElseThrow();assertEquals(LocalDate.of(2026,12,12),c.getAgreedEarlyEndExclusive());assertEquals(2,c.getAgreedEarlyBillingMonths());assertNull(c.getEffectiveLeaseMonths());assertEquals(3,rentals.findById(rentalId).orElseThrow().getLeaseMonths());
         verify(parking,never()).releaseReservationsForContract(id);
         assertThrows(AppException.class,()->termination.act(rentalId,"tenant","CONFIRM_RETURN",action(agreed.revision())));
         clock("2026-12-20T10:00:00");service.get(id,"owner");assertEquals(ContractStatus.EXPIRED,contracts.findById(id).orElseThrow().getStatus());
-        service.get(id,"tenant");assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner","LEASE_EXPIRED:owner","LEASE_EXPIRED:tenant"),terminationEvents());
+        service.get(id,"tenant");assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner","TERMINATION_APPROVED:tenant","LEASE_EXPIRED:owner","LEASE_EXPIRED:tenant"),terminationEvents());
         var close=new ClosurePayload(null,null,BigDecimal.ZERO,"Trả nhà và hoàn toàn bộ tiền cọc",true);
         assertThrows(AppException.class,()->service.proposeClosure(id,"owner",close));
         var first=termination.act(rentalId,"tenant","CONFIRM_RETURN",action(agreed.revision()));assertEquals("AGREED",first.status());
@@ -748,7 +749,7 @@ class RentalWorkflowPostgresTest {
         var current=termination.get(rentalId,"tenant");assertEquals("APPROVED",current.status());assertEquals(proposed.revision()+1,current.revision());
         assertNull(contracts.findById(id).orElseThrow().getAgreedEarlyEndExclusive());
         assertEquals(1,current.history().stream().filter(e->"ACCEPT".equals(e.action())).count());
-        assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner"),terminationEvents());
+        assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner","TERMINATION_APPROVED:tenant"),terminationEvents());
         verify(parking,never()).releaseReservationsForContract(id);
     }
     @Test void failedAcceptanceAuditRollsBackEndDateAndNotificationTogether(){
@@ -860,11 +861,14 @@ class RentalWorkflowPostgresTest {
         assertThrows(AppException.class,()->workflowDocuments.bothSigned(envelope));assertNull(contracts.findById(id).orElseThrow().getAgreedEarlyEndExclusive());
         assertNull(workflowDocumentRecords.findBySigningContractId(envelope.getId()).orElseThrow().getSignedAt());assertEquals("APPROVED",termination.get(rentalId,"tenant").status());
     }
-    @Test void liveUnknownSignatureBlocksAbandoningAnApprovedAnnex(){
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value=SignatureRequestStatus.class,names={"PROVIDER_SIGNED","EMBEDDING"})
+    void liveUnknownSignatureBlocksAbandoningAnApprovedAnnex(SignatureRequestStatus status){
         prepareWholePeriodExit();var approved=approveEarly(termination.propose(rentalId,"tenant",early(0)));
         var doc=workflowDocuments.prepare(rentalId,"early-exit","owner",approved.revision());var envelope=contracts.findById(doc.signingContractId()).orElseThrow();
         tx(()->signatures.saveAndFlush(SignatureRequest.builder().contractId(envelope.getId()).revisionId(envelope.getCurrentRevisionId()).sourceDocumentId("source")
-                .docId(UUID.randomUUID().toString()).signerRole(SignerRole.LANDLORD).signerUserId("owner").status(SignatureRequestStatus.PROVIDER_SIGNED).build()));
+                .docId(UUID.randomUUID().toString()).signerRole(SignerRole.LANDLORD).signerUserId("owner").status(status).build()));
+        assertThrows(AppException.class,()->termination.act(rentalId,"owner","CANCEL",action(approved.revision())));
         assertThrows(AppException.class,()->termination.act(rentalId,"tenant","WITHDRAW",action(approved.revision())));
         assertThrows(AppException.class,()->termination.act(rentalId,"owner","REJECT",action(approved.revision())));
         assertEquals("APPROVED",termination.get(rentalId,"tenant").status());assertNull(contracts.findById(id).orElseThrow().getAgreedEarlyEndExclusive());
@@ -964,7 +968,7 @@ class RentalWorkflowPostgresTest {
         assertEquals(ContractStatus.ACTIVE,contracts.findById(id).orElseThrow().getStatus());assertEquals(DepositStatus.HELD,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());
     }
     @Test void verifiedTerminationDocumentAppliesAgreementOnceAndNeverMarksMoneyReceived(){
-        prepareWholePeriodExit();var w=approveEarly(termination.propose(rentalId,"tenant",early(0)));var doc=workflowDocuments.prepare(rentalId,"early-exit","owner",w.revision());var c=contracts.findById(doc.signingContractId()).orElseThrow();verifiedDocument(c);workflowDocuments.bothSigned(c);assertEquals("AGREED",termination.get(rentalId,"tenant").status());assertEquals(LocalDate.of(2026,12,12),contracts.findById(id).orElseThrow().getAgreedEarlyEndExclusive());assertEquals(ContractStatus.ACTIVE,contracts.findById(id).orElseThrow().getStatus());assertEquals(DepositStatus.HELD,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());workflowDocuments.bothSigned(c);assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner"),terminationEvents());assertEquals(2,noticeOutbox.findAll().stream().map(r->NOTICE_JSON.readTree(r.getPayload())).filter(e->"AGREEMENT_FULLY_SIGNED".equals(e.get("eventType").asText())&&c.getId().equals(e.get("data").get("agreementId").asText())).count());}
+        prepareWholePeriodExit();var w=approveEarly(termination.propose(rentalId,"tenant",early(0)));var doc=workflowDocuments.prepare(rentalId,"early-exit","owner",w.revision());var c=contracts.findById(doc.signingContractId()).orElseThrow();verifiedDocument(c);workflowDocuments.bothSigned(c);assertEquals("AGREED",termination.get(rentalId,"tenant").status());assertEquals(LocalDate.of(2026,12,12),contracts.findById(id).orElseThrow().getAgreedEarlyEndExclusive());assertEquals(ContractStatus.ACTIVE,contracts.findById(id).orElseThrow().getStatus());assertEquals(DepositStatus.HELD,deposits.findByRentalRequestId(rentalId).orElseThrow().getStatus());workflowDocuments.bothSigned(c);assertEquals(List.of("TERMINATION_RESPONSE_NEEDED:owner","TERMINATION_APPROVED:tenant"),terminationEvents());assertEquals(2,noticeOutbox.findAll().stream().map(r->NOTICE_JSON.readTree(r.getPayload())).filter(e->"AGREEMENT_FULLY_SIGNED".equals(e.get("eventType").asText())&&c.getId().equals(e.get("data").get("agreementId").asText())).count());}
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"AGREED","RETURNED"})
     void verifiedTerminationDocumentNotifiesWhenAgreementWasAlreadyAccepted(String status){
         prepareWholePeriodExit();
@@ -1034,11 +1038,15 @@ class RentalWorkflowPostgresTest {
         assertThrows(AppException.class,()->workflowDocuments.prepare(rentalId,"early-exit","owner",w.revision()));assertThrows(AppException.class,()->workflowDocuments.bothSigned(envelope));
         assertEquals("APPROVED",termination.get(rentalId,"owner").status());
     }
-    @Test void renderingFailureDoesNotCreateAnEnvelopeOrChangeSource(){
+    @Test void retryAfterApprovalReusesExistingAnnexEvenIfRendererIsUnavailable(){
         prepareWholePeriodExit();
-        var w=approveEarly(termination.propose(rentalId,"tenant",early(0)));when(workflowRenderer.renderDocx(any(),any(),any())).thenThrow(new IllegalStateException("Converter unavailable"));
-        assertThrows(IllegalStateException.class,()->workflowDocuments.prepare(rentalId,"early-exit","tenant",w.revision()));
-        assertTrue(workflowDocumentRecords.findByWorkflowIdOrderByPreparedAtDesc(rentalId+":EARLY_EXIT").isEmpty());assertEquals(w.revision(),termination.get(rentalId,"tenant").revision());
+        var w=approveEarly(termination.propose(rentalId,"tenant",early(0)));
+        var original=workflowDocuments.list(rentalId,"early-exit","tenant").getFirst();
+        doThrow(new IllegalStateException("Converter unavailable")).when(workflowRenderer).renderDocx(any(),any(),any());
+        var retry=workflowDocuments.prepare(rentalId,"early-exit","tenant",w.revision());
+        assertEquals(original.signingContractId(),retry.signingContractId());
+        assertEquals(1,workflowDocumentRecords.findByWorkflowIdOrderByPreparedAtDesc(rentalId+":EARLY_EXIT").size());
+        assertEquals(w.revision(),termination.get(rentalId,"tenant").revision());
     }
 
     @Test void removedMoveInKindIsRejectedForNewDocumentsAndComplaintSources(){

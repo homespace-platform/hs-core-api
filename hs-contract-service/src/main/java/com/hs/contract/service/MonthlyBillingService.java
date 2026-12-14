@@ -1371,9 +1371,8 @@ public class MonthlyBillingService {
         LocalDate cursor = due.atZone(BillingTime.ZONE).toLocalDate();
         long excluded = 0;
         for (var dispute : payments.paymentDisputes(payment.getId())) {
-            if (dispute.getResolvedAt()==null) continue;
-            LocalDate start = dispute.getOpenedAt().atZone(BillingTime.ZONE).toLocalDate();
-            LocalDate end = dispute.getResolvedAt().atZone(BillingTime.ZONE).toLocalDate();
+            LocalDate start = dispute.openedAt().atZone(BillingTime.ZONE).toLocalDate();
+            LocalDate end = dispute.resolvedAt().atZone(BillingTime.ZONE).toLocalDate();
             if (cursor.isBefore(start)) cursor = start;
             if (end.isAfter(cursor)) {
                 excluded += end.toEpochDay() - cursor.toEpochDay();

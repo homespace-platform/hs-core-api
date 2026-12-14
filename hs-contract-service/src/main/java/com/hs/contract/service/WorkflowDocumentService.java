@@ -35,6 +35,12 @@ public class WorkflowDocumentService {
     @Value("${homespace.signature.mode:INTERNAL}") private String signatureMode="INTERNAL";
     public record View(String signingContractId,long sourceRevision,String status,Instant preparedAt,Instant signedAt,boolean current){}
     public static boolean applies(Contract c){return KIND.equals(c.getAgreementKind())&&c.getParentContractId()!=null;}
+    boolean embeddingSignature(Contract agreement) {
+        return signatures.findByContractIdOrderByCreatedAtDesc(agreement.getId()).stream()
+                .anyMatch(request -> Objects.equals(request.getRevisionId(), agreement.getCurrentRevisionId())
+                        && request.getStatus().isEmbeddingPhase());
+    }
+
     public static String hash(RentalWorkflowRecord w){
         String generation="";
         if(w.getHistoryJson()!=null)try{var history=new com.fasterxml.jackson.databind.ObjectMapper().readValue(w.getHistoryJson(),new com.fasterxml.jackson.core.type.TypeReference<List<Map<String,Object>>>(){});long proposal=0;for(var event:history)if("PROPOSE".equals(event.get("action"))&&event.get("revision") instanceof Number revision)proposal=Math.max(proposal,revision.longValue());if(proposal>0)generation="\nproposal:"+proposal;}catch(Exception e){throw new IllegalStateException("Cannot read proposal generation",e);}

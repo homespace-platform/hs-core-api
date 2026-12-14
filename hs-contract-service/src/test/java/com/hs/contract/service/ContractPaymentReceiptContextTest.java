@@ -16,6 +16,26 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ContractPaymentReceiptContextTest {
+  @Test void adjudicationCannotCoverAnUnrelatedRefundOrAnotherRental(){
+    var contracts=mock(ContractRepository.class);
+    var context=new ContractPaymentReceiptContext(contracts,mock(ContractRevisionRepository.class),
+        mock(MonthlyInvoiceRepository.class),mock(ContractClosureRepository.class),mock(RentalRequestRepository.class),new ObjectMapper());
+    var decision=new LeaseManagement();
+    decision.setLeaseWinner("TENANT");
+    decision.setWinnerChoice("TERMINATE");
+    decision.setDecisionRefundId("linked-refund");
+    var lease=Contract.builder().landlordId("owner").tenantId("tenant").rentalRequestId("rental")
+        .status(com.hs.contract.model.constant.ContractStatus.TERMINATED).management(decision).build();
+    when(contracts.findById("lease")).thenReturn(Optional.of(lease));
+    var payment=PaymentRequest.builder().id("other").contractId("lease").rentalRequestId("rental")
+        .payerId("owner").payeeId("tenant").direction(PaymentDirection.LANDLORD_TO_TENANT)
+        .type(PaymentType.DEPOSIT_REFUND).totalAmount(new BigDecimal("1000000")).build();
+    assertThrows(IllegalStateException.class,()->context.context(payment));
+    payment.setId("linked-refund");
+    payment.setRentalRequestId("other");
+    assertThrows(IllegalStateException.class,()->context.context(payment));
+  }
+
   @Test void monthlyReceiptIncludesBothCostPeriodAndRentActuallyCovered(){
     var contracts=mock(ContractRepository.class);var revisions=mock(ContractRevisionRepository.class);var invoices=mock(MonthlyInvoiceRepository.class);
     var context=new ContractPaymentReceiptContext(contracts,revisions,invoices,mock(ContractClosureRepository.class),mock(RentalRequestRepository.class),new ObjectMapper());

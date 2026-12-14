@@ -54,6 +54,7 @@ import static org.mockito.ArgumentMatchers.*;
 @Import({com.hs.contract.notification.AgreementSigningNotificationWriter.class,com.hs.contract.notification.RenewalNotificationWriter.class,com.hs.contract.notification.TerminationNotificationWriter.class,com.hs.contract.notification.InvoiceNotificationWriter.class,com.hs.listing.notification.RentalRequestNotificationWriter.class,com.hs.payment.notification.PaymentNotificationWriter.class,ContractLifecycleService.class,MonthlyBillingService.class,PaymentRequestService.class,DepositLedgerService.class})
 class ContractLifecyclePhase03PostgresTest {
     @SpringBootConfiguration @EntityScan("com.hs")
+    @Import(LeaseBillingPolicy.class)
     @EnableJpaRepositories(basePackageClasses={com.hs.contract.notification.ContractNotificationOutboxRepository.class,com.hs.listing.notification.RentalRequestNotificationOutboxRepository.class,com.hs.payment.notification.PaymentNotificationOutboxRepository.class, com.hs.payment.receipt.PaymentReceiptRepository.class,ContractRepository.class,RentalRequestRepository.class,PaymentRequestRepository.class,StorageObjectRepository.class})
     @EnableJpaAuditing static class Config {
         @Bean ObjectMapper mapper(){return new ObjectMapper().findAndRegisterModules();}
@@ -354,12 +355,16 @@ class ContractLifecyclePhase03PostgresTest {
     @Test void refundRejectedAndReReportedThenConfirmedKeepsRetentionAndClosesOnlyAfterRealReceipt(){
         var close=proposal("100000");accept(close.getProposalVersion());String paymentId=closures.findById(id).orElseThrow().getRefundPaymentId();
         String proof=proof(paymentId,"owner");var amount=new BigDecimal("19900000");
-        payments.reportTransfer(paymentId,"owner",ReportTransferRequest.builder().proofStorageId(proof).expectedAmount(amount).build());
-        payments.rejectReceipt(paymentId,"tenant",new RejectReceiptRequest("Chưa thấy tiền hoàn trong tài khoản"));
-        payments.reportTransfer(paymentId,"owner",ReportTransferRequest.builder().proofStorageId(proof(paymentId,"owner")).expectedAmount(amount).build());
+        var original=payments.reportTransfer(paymentId,"owner",ReportTransferRequest.builder().proofStorageId(proof).expectedAmount(amount).build());
+        payments.rejectReceipt(paymentId,"tenant",new RejectReceiptRequest("Chưa thấy tiền hoàn trong tài khoản"),original.payerReportedAt());
+        var replacement=payments.reportTransfer(paymentId,"owner",ReportTransferRequest.builder().proofStorageId(proof(paymentId,"owner")).expectedAmount(amount).build());
+        assertTrue(replacement.payerReportedAt().isAfter(original.payerReportedAt()));
+        assertThrows(AppException.class,()->payments.confirmReceipt(paymentId,"tenant",original.payerReportedAt()));
+        assertThrows(AppException.class,()->payments.confirmReceipt(paymentId,"tenant"));
         assertEquals("REFUND_PENDING",service.get(id,"tenant").closure().getStatus());
         assertEquals(0,ledger.forRental(rentalId).confirmedRefundedAmount().signum());
-        payments.confirmReceipt(paymentId,"tenant");payments.confirmReceipt(paymentId,"tenant");
+        payments.confirmReceipt(paymentId,"tenant",replacement.payerReportedAt());
+        payments.confirmReceipt(paymentId,"tenant",replacement.payerReportedAt());
         assertEquals("CLOSED",service.get(id,"tenant").closure().getStatus());
         var d=ledger.forRental(rentalId);assertEquals(0,d.retainedAmount().compareTo(new BigDecimal("100000")));
         assertEquals(0,d.confirmedRefundedAmount().compareTo(amount));assertEquals(0,d.heldAmount().signum());

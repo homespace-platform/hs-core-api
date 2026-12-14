@@ -110,6 +110,7 @@ class PaymentReceiptPostgresTest {
   @Autowired ListingRepository listings;
   @Autowired RentalRequestRepository rentals;
   @Autowired ContractRepository contracts;
+  @Autowired ContractClosureRepository closures;
   @Autowired ContractRevisionRepository revisions;
   @Autowired StorageObjectRepository files;
   @Autowired PlatformTransactionManager transactions;
@@ -220,6 +221,11 @@ class PaymentReceiptPostgresTest {
             type,
             reverse ? PaymentDirection.LANDLORD_TO_TENANT : PaymentDirection.TENANT_TO_LANDLORD,
             "1000000");
+    if (type == PaymentType.DEPOSIT_REFUND)
+      tx(() -> closures.saveAndFlush(ContractClosure.builder()
+          .contractId(UUID.randomUUID().toString()).status("REFUND_PENDING")
+          .refundPaymentId(id).refundAmount(new BigDecimal("1000000"))
+          .deductionsSnapshot("[]").acceptedAt(now).build()));
     if (type == PaymentType.DEPOSIT_ADJUSTMENT)
       tx(
           () ->
@@ -253,6 +259,14 @@ class PaymentReceiptPostgresTest {
     assertEquals(
         "12 Nguyễn Văn Bảo, Hạnh Thông, Hồ Chí Minh",
         receipts.get(receipt, "owner").propertyAddress());
+  }
+
+  @Test
+  void unlinkedDepositRefundRollsBackWithoutAReceipt() {
+    String id = payment(PaymentType.DEPOSIT_REFUND, PaymentDirection.LANDLORD_TO_TENANT, "1000000");
+    assertThrows(IllegalStateException.class, () -> confirm(id));
+    assertTrue(receiptRepo.findByPaymentRequestId(id).isEmpty());
+    assertEquals(PaymentStatus.TRANSFER_REPORTED, paymentRepo.findById(id).orElseThrow().getStatus());
   }
 
   @Test

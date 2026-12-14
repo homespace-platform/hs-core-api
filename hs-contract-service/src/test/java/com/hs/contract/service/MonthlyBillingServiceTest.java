@@ -1022,10 +1022,22 @@ class MonthlyBillingServiceTest {
         verify(payments,never()).increaseMonthlyPayment(anyString(),any(),anyString());
         assertThrows(AppException.class,()->service.deferToNextPeriod("invoice","landlord"));
         when(payments.blocked(p)).thenReturn(false);
-        when(payments.paymentDisputes(p.getId())).thenReturn(List.of(com.hs.payment.model.DisputeCase.builder()
-                .openedAt(Instant.parse("2026-11-16T04:00:00Z")).resolvedAt(Instant.parse("2026-11-26T04:00:00Z")).build()));
+        when(payments.paymentDisputes(p.getId())).thenReturn(List.of(new PaymentRequestService.DisputePeriod(
+                Instant.parse("2026-11-16T04:00:00Z"), Instant.parse("2026-11-26T04:00:00Z"))));
         service.syncContract("contract");
         assertEquals(new BigDecimal("100000"),invoice.getLateFeeAmount());
+    }
+
+    @Test void onlyOpenRoundsPauseDailyFeesAndTheGapIsStillBillable() {
+        octoberThreeMonthDemo();
+        var p=PaymentRequest.builder().id("monthly-payment").status(PaymentStatus.OVERDUE).build();
+        when(payments.findByInvoiceId("invoice")).thenReturn(Optional.of(p));
+        when(payments.paymentDisputes(p.getId())).thenReturn(List.of(
+                new PaymentRequestService.DisputePeriod(Instant.parse("2026-11-16T04:00:00Z"),Instant.parse("2026-11-20T04:00:00Z")),
+                new PaymentRequestService.DisputePeriod(Instant.parse("2026-11-22T04:00:00Z"),Instant.parse("2026-11-26T04:00:00Z"))));
+        demoTime("2026-11-27T00:01:00");
+        service.syncContract("contract");
+        assertEquals(new BigDecimal("300000"),invoice.getLateFeeAmount());
     }
 
     @Test void disputeAfterDeferralKeepsNewPeriodIndependent() {

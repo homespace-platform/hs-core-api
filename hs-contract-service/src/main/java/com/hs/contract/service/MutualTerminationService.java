@@ -120,6 +120,9 @@ public class MutualTerminationService {
             var agreement=support.contracts.findById(binding.getSigningContractId()).orElseThrow(support::missing);
             if(agreement.getSignedAt()!=null||agreement.getStatus()==ContractStatus.ACTIVE)
                 throw support.invalid("Hai bên đã ký đủ phụ lục; không thể hủy đề nghị.");
+            if(binding.getContentHash().equals(WorkflowDocumentService.hash(s.record()))
+                    && workflowDocuments.embeddingSignature(agreement))
+                throw support.invalid("Đang ghi chữ ký vào phụ lục. Vui lòng chờ xử lý xong rồi thử lại.");
         }
     }
     private void eligible(RentalWorkflowSupport.Source s){
