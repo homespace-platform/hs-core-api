@@ -38,7 +38,7 @@
         </dependency>
         <dependency>
             <groupId>com.hs</groupId>
-            <artifactId>hs-payment-service</artifactId>
+            <artifactId>hs-billing-service</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

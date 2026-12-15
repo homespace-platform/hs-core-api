@@ -1,7 +1,7 @@
 # Độ phủ chứng từ thanh toán (payment receipt) - audit chỉ đọc
 
 Phạm vi: `hs-core-api` + trang web `/dashboard/invoices` (`hs-web-app`). Ngày: 2026-11-28. Không sửa code.
-Đường dẫn rút gọn: **PS** = `hs-payment-service/src/main/java/com/hs/payment`, **CS** = `hs-contract-service/src/main/java/com/hs/contract/service`.
+Đường dẫn rút gọn: **PS** = `hs-billing-service/src/main/java/com/hs/payment`, **CS** = `hs-contract-service/src/main/java/com/hs/contract/service`.
 
 ## 0. Kết luận gốc rễ
 
@@ -85,7 +85,7 @@ Nguyên tắc ít code nhất: giữ 1 bảng `payment_receipts`, 1 worker PDF, 
 **4.6 Rủi ro**
 - DB: ddl-auto lấy từ env `JPA_DDL_AUTO` (application.properties:46); không có Flyway. `update` **không** bỏ NOT NULL/unique cũ -> cần DDL tay trên prod (bỏ NOT NULL `payment_request_id`, thay unique, điền `source_*` cho dòng cũ) trước khi deploy.
 - Cột `landlordId/tenantId` mang nghĩa hợp đồng; gán sentinel dễ gây nhầm ở báo cáo/thống kê hiện có (cần grep các query dùng hai cột này trước khi làm).
-- Phụ thuộc module: `hs-payment-service` đã chứa membership + receipt nên ít vướng; helper chữ số tiền nằm ở contract module -> cần port/interface.
+- Phụ thuộc module: `hs-billing-service` đã chứa membership + receipt nên ít vướng; helper chữ số tiền nằm ở contract module -> cần port/interface.
 - Pháp lý: đây là "phiếu xác nhận", không phải hóa đơn điện tử VAT; nếu cần e-invoice phải tích hợp nhà cung cấp riêng (ngoài phạm vi).
 - Lỗi capture trong giao dịch IPN: làm hỏng cả việc kích hoạt gói. Nên để capture không ném lỗi chặn kích hoạt (try/catch + log + job vá), khác với phiếu thuê nhà là cố ý rollback.
 - ETH: số tiền chuẩn là VND (`amountVnd`); cần ghi thêm ETH/tx hash vào snapshot để đối chiếu, không dùng làm tổng.

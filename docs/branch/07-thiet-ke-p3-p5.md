@@ -153,7 +153,7 @@ Web nối với fixture từ bảng HTTP trước khi BE xong. URL chi tiết gi
 
 ## 8. Quyền sở hữu file và tiêu chí xong
 
-A/C/L/P = module `hs-api-service`/`hs-contract-service`/`hs-listing-service`/`hs-payment-service` (main Java theo package hiện có). W = `../hs-web-app`, N = `../hs-notification-service`. Sonnet viết code, Codex viết test. Hai bên BE/web của mỗi phase nhận cùng hợp đồng JSON và route. File dùng tiếp qua phase chỉ chuyển giao sau khi phase trước đã xong.
+A/C/L/P = module `hs-api-service`/`hs-contract-service`/`hs-listing-service`/`hs-billing-service` (main Java theo package hiện có). W = `../hs-web-app`, N = `../hs-notification-service`. Sonnet viết code, Codex viết test. Hai bên BE/web của mỗi phase nhận cùng hợp đồng JSON và route. File dùng tiếp qua phase chỉ chuyển giao sau khi phase trước đã xong.
 
 | Task | File sở hữu chính | Tiêu chí xong |
 |---|---|---|

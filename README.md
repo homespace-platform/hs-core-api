@@ -98,13 +98,14 @@ Configuration is provided only through environment variables (see `.env.example`
 | `hs-user-service/` | Users, KYC, Keycloak sync |
 | `hs-listing-service/` | Listings, appointments, rentals, nearby places |
 | `hs-contract-service/` | Contract lifecycle, signing, blockchain registry |
-| `hs-payment-service/` | Billing, SePay, VietQR, ETH |
+| `hs-billing-service/` | Rental billing, VietQR, membership orders and receipts. The separate hs-payment-service application signs SePay forms and handles ETH provider calls. |
 | `hs-storage-service/` | S3 uploads and private files |
 | `hs-common-service/` | Shared code |
 | `docs/` | Design notes, acceptance matrices, integration guides |
 
 ## Documentation
 
+- [Membership payment Saga and recovery (Vietnamese)](../hs-payment-service/docs/MEMBERSHIP_PAYMENT_SAGA.md)
 - [Contract lifecycle acceptance matrix](docs/CONTRACT_LIFECYCLE_ACCEPTANCE_MATRIX.md)
 - [Rental workflow operations](docs/RENTAL_WORKFLOWS_OPERATIONS.md)
 - [Monthly billing](docs/MONTHLY_BILLING.md)

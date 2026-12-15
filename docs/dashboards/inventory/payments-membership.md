@@ -1,6 +1,6 @@
 # Inventory API: Thanh toán, hội viên, biên nhận, lưu trữ (payments-membership)
 
-Phạm vi: `hs-core-api` (controller ở `hs-api-service/src/main/java/com/hs/api/controller` = **AC**; logic ở `hs-payment-service/src/main/java/com/hs/payment` = **PS**). Chỉ đọc code, ngày 28/11/2026.
+Phạm vi: `hs-core-api` (controller ở `hs-api-service/src/main/java/com/hs/api/controller` = **AC**; logic ở `hs-billing-service/src/main/java/com/hs/payment` = **PS**). Chỉ đọc code, ngày 28/11/2026.
 Gateway (`hs-gateway-server`): `/api/v1/**` -> core (cắt tiền tố `/api/v1`), mặc định `authenticated()`; `/api/v1/internal/**` denyAll; `/u/**` đi thẳng, không cắt tiền tố, permitAll (`config/security/SecurityConfig.java:34,53,57-60`; route `HsGatewayServerApplication.java:208-226`). Core `SecurityConfig` là `permitAll` (`AC/config/SecurityConfig.java:26`) nên **mọi kiểm quyền sở hữu nằm ở tầng service**, không ở controller. Controller `/membership`, `/payment-receipts`, `/membership/receipts` có alias `/api/v1/...` ở cấp lớp.
 Ký hiệu quyền: user = JWT hợp lệ + kiểm bên liên quan ở service (chưa đọc sâu từng service); `MP` = `hasAuthority('MEMBERSHIP_PURCHASE')`; `RCP` = `@RequiresCompleteProfile` (hồ sơ đủ).
 

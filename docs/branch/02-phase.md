@@ -2,7 +2,7 @@
 
 Trạng thái thực tế ở [05-tien-do.md](05-tien-do.md). Phân công theo concept: Sonnet viết code, Codex viết test và docs. Ưu tiên bắt đầu từ web trên fixture theo API thiết kế, rồi nối backend. Mỗi task có đúng một người ghi tại một thời điểm. Các task chỉ chạy song song khi phạm vi ghi tách biệt và phụ thuộc đã thỏa; code và test có thể chuẩn bị song song sau khi giao diện đã ổn định. Trước khi làm, xác nhận tên/đường dẫn file mới trong tiến độ. Trùng file thì tuần tự, kể cả khi khác module về mặt tính năng. Mỗi cổng yêu cầu chủ dự án xác nhận trước khi mở phase kế tiếp.
 
-Ký hiệu đường dẫn: `L`, `C`, `A`, `P` là `hs-listing-service`, `hs-contract-service`, `hs-api-service`, `hs-payment-service` ở core. `W` là repo `hs-web-app`. `src/main` và `src/test` là hai phạm vi riêng. Mỗi dòng nêu phạm vi dự kiến; mở rộng phạm vi để xử lý phụ thuộc chỉ sau khi cập nhật bảng tiến độ và báo người đang giữ file.
+Ký hiệu đường dẫn: `L`, `C`, `A`, `P` là `hs-listing-service`, `hs-contract-service`, `hs-api-service`, `hs-billing-service` ở core. `W` là repo `hs-web-app`. `src/main` và `src/test` là hai phạm vi riêng. Mỗi dòng nêu phạm vi dự kiến; mở rộng phạm vi để xử lý phụ thuộc chỉ sau khi cập nhật bảng tiến độ và báo người đang giữ file.
 
 ## Phase 0 · Tài liệu để triển khai tiếp
 

@@ -1,7 +1,7 @@
 # P1 — Dashboard chủ nhà (`/dashboard/landlord`)
 
 Trạng thái: thiết kế đã được duyệt theo AUDIT_LOG ngày 2026-11-28; API đợt 1 được triển khai trong worktree P1. Hợp đồng API thực tế và bằng chứng kiểm thử ở mục 10; frontend/mobile chưa triển khai.
-Đường dẫn rút gọn: **API** = `hs-core-api`, **WEB** = `hs-web-app`, **CS** = `API/hs-contract-service/src/main/java/com/hs/contract`, **LS** = `API/hs-listing-service/src/main/java/com/hs/listing`, **PS** = `API/hs-payment-service/src/main/java/com/hs/payment`, **AC** = `API/hs-api-service/src/main/java/com/hs/api/controller`.
+Đường dẫn rút gọn: **API** = `hs-core-api`, **WEB** = `hs-web-app`, **CS** = `API/hs-contract-service/src/main/java/com/hs/contract`, **LS** = `API/hs-listing-service/src/main/java/com/hs/listing`, **PS** = `API/hs-billing-service/src/main/java/com/hs/payment`, **AC** = `API/hs-api-service/src/main/java/com/hs/api/controller`.
 
 ## 0. Thay đổi sau kiểm kê (28/11/2026, đã đối chiếu 5 file `inventory/`)
 - Bố cục gom thành nhóm, gấp nhất trước: **Thiết lập → Việc cần làm → Tiền → Hợp đồng → Phòng & tin → Khách & lịch hẹn → Khiếu nại** (mục 2); mỗi nhóm có huy hiệu "n việc · m gấp".

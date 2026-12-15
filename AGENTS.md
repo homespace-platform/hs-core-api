@@ -49,17 +49,17 @@ Read the current pom.xml and relevant module documentation before assuming depen
 
 ## Maven Modules
 
-Modules (see `pom.xml`): `hs-common-service`, `hs-user-service`, `hs-storage-service`, `hs-listing-service`, `hs-payment-service`, `hs-contract-service`, `hs-api-service`.
+Modules (see `pom.xml`): `hs-common-service`, `hs-user-service`, `hs-storage-service`, `hs-listing-service`, `hs-billing-service`, `hs-contract-service`, `hs-api-service`.
 
 Dependency direction (from module poms; re-check the pom before relying on it):
 - `hs-common-service` has no internal module dependencies.
 - `hs-user-service` and `hs-storage-service` depend on common.
 - `hs-listing-service` depends on common, user and storage.
-- `hs-payment-service` depends on common, user, storage and listing.
+- `hs-billing-service` depends on common, user, storage and listing.
 - `hs-contract-service` depends on common, user, storage, listing and payment.
 - `hs-api-service` is the assembly module: controllers, facades, security config and the Gateway identity filter. It depends on all other modules.
 
-Identify the affected module from the path of the changed file. Module-specific rules live in the nested `AGENTS.md` of `hs-user-service`, `hs-payment-service` and `hs-contract-service`; read it when working in that module.
+Identify the affected module from the path of the changed file. Module-specific rules live in the nested `AGENTS.md` of `hs-user-service`, `hs-billing-service` and `hs-contract-service`; read it when working in that module.
 
 ## Cross-Module Compatibility
 

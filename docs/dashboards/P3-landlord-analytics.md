@@ -1,7 +1,7 @@
 # P3 — Phân tích & Báo cáo chủ nhà (`/dashboard/analytics`)
 
 Trạng thái: ĐÃ DUYỆT (AUDIT_LOG 2026-11-28); API phase 1 được triển khai trong worktree P3. Frontend/mobile là đợt sau.
-Rút gọn: **API** = `hs-core-api`, **WEB** = `hs-web-app`, **CS** = `API/hs-contract-service/src/main/java/com/hs/contract`, **LS** = `API/hs-listing-service/src/main/java/com/hs/listing`, **PS** = `API/hs-payment-service/src/main/java/com/hs/payment`, **AC** = `API/hs-api-service/src/main/java/com/hs/api/controller`. Quy ước tiền/giờ/phạm vi như `P1-landlord-dashboard.md` mục 3 (Asia/Ho_Chi_Minh, `BillingTime`, doanh thu theo phiếu `payment_receipts`, cọc không tính doanh thu).
+Rút gọn: **API** = `hs-core-api`, **WEB** = `hs-web-app`, **CS** = `API/hs-contract-service/src/main/java/com/hs/contract`, **LS** = `API/hs-listing-service/src/main/java/com/hs/listing`, **PS** = `API/hs-billing-service/src/main/java/com/hs/payment`, **AC** = `API/hs-api-service/src/main/java/com/hs/api/controller`. Quy ước tiền/giờ/phạm vi như `P1-landlord-dashboard.md` mục 3 (Asia/Ho_Chi_Minh, `BillingTime`, doanh thu theo phiếu `payment_receipts`, cọc không tính doanh thu).
 
 ## 0. Thay đổi sau kiểm kê (28/11/2026, đã đối chiếu 5 file `inventory/`)
 - Chuỗi doanh thu thêm 3 số theo tháng, tách khỏi đã nhận/phải thu: phí chậm `lateFeeVnd`, nợ chuyển kỳ `rolledOverVnd`, chi phí hội viên `membershipFeeVnd` (3.1; cột CSV `revenue` tổng hợp).

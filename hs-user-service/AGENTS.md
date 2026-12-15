@@ -29,6 +29,6 @@ Users, roles and permissions, addresses, Keycloak user management and sync, and 
 
 Follow `docs/ai/verification.md`. For this module:
 - Add or update security regression tests for changed authorization, ownership or validation behavior (denied cases, not only the success path).
-- Check dependent modules when a public DTO, enum or service signature changes (`hs-listing-service`, `hs-payment-service`, `hs-contract-service`, `hs-api-service`).
+- Check dependent modules when a public DTO, enum or service signature changes (`hs-listing-service`, `hs-billing-service`, `hs-contract-service`, `hs-api-service`).
 - Example form, only if the test exists: `.\mvnw.cmd -pl hs-user-service -am -Dtest=<ExistingTest> -Dsurefire.failIfNoSpecifiedTests=false test`.
 - Do not call the real Keycloak or KYC provider in tests.

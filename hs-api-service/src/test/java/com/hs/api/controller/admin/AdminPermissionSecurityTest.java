@@ -41,10 +41,26 @@ class AdminPermissionSecurityTest {
     @Configuration
     @EnableMethodSecurity(proxyTargetClass = true)
     static class Config {
+        @Bean MembershipSagaAdminController sagaController() {
+            return new MembershipSagaAdminController(mock(com.hs.payment.membership.MembershipSagaRepository.class),
+                    mock(com.hs.payment.membership.MembershipSagaOrchestrator.class));
+        }
         @Bean UserService users() { return mock(UserService.class); }
         @Bean RoleService roles() { return mock(RoleService.class); }
         @Bean UserAdminController userController(UserService s) { return new UserAdminController(s); }
         @Bean RoleAdminController roleController(RoleService s) { return new RoleAdminController(s); }
+    }
+
+    @Test void settlementRequiresBothAdminAndDedicatedPermission() {
+        try (var ctx = new AnnotationConfigApplicationContext(Config.class)) {
+            var c = ctx.getBean(MembershipSagaAdminController.class);
+            login("ADMIN","PAYMENT_VIEW");
+            assertThrows(AccessDeniedException.class, () -> c.retry("x"));
+            login("USER","MEMBERSHIP_SETTLEMENT_MANAGE");
+            assertThrows(AccessDeniedException.class, () -> c.confirmRefund("x",new MembershipSagaAdminController.Refund("ref")));
+            login("ADMIN","MEMBERSHIP_SETTLEMENT_MANAGE");
+            c.list(com.hs.payment.membership.MembershipSaga.State.REFUND_PENDING,0);
+        }
     }
 
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }

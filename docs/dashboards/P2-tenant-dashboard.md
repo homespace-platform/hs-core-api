@@ -249,6 +249,6 @@ Container do worker tạo duy nhất: `hs-p2-codex-fd274c3f`, image `postgres:16
 - `hs-contract-service/src/main/java/com/hs/contract/service/TenantDashboardService.java`
 - `hs-contract-service/src/test/java/com/hs/contract/service/TenantDashboardServiceTest.java`
 - `hs-contract-service/src/test/java/com/hs/contract/service/TenantDashboardPostgresTest.java`
-- `hs-payment-service/src/main/java/com/hs/payment/receipt/PaymentReceipt.java`
+- `hs-billing-service/src/main/java/com/hs/payment/receipt/PaymentReceipt.java`
 
 Chưa chạy full suite, frontend/mobile/Excel hoặc dịch vụ ngoài; không ghi AUDIT_LOG/master và không push. Điều phối cần hoà giải index PaymentReceipt trùng phạm vi P1/P3. Giới hạn nguồn task/waiting, START_CHANGE_RESPONSE không tồn tại trong nghiệp vụ hiện tại và số dư legacy thiếu ledger đã nêu rõ ở trên, không che bằng dữ liệu ước lượng.

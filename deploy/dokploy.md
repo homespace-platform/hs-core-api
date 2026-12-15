@@ -9,7 +9,7 @@ Core dùng cùng cách với Discovery/Gateway: service name `hs-core-api`, exte
 - Workflow `publish-image.yml` giữ nguyên: GitHub Actions test/build/push tag SHA và `latest`, không gọi Dokploy API.
 - `.env.prod`: env production riêng tư, Git ignore. Không dán env infra/Gateway thay cho Core. `.env` và `.env.example` dành cho local, không dùng để triển khai production.
 
-Compose yêu cầu `CORE_IMAGE` và đủ **68 biến runtime** từ `.env.prod`, không có fallback. Các cờ `SPRING_CLOUD_DISCOVERY_ENABLED`, `EUREKA_CLIENT_ENABLED` đặt cạnh `EUREKA_CLIENT_SERVICE_URL` trong nhóm Eureka. Mọi biến dùng `${VARIABLE:?}` để chặn thiếu/rỗng, trừ `HOMESPACE_TIME_SIMULATED_AT` và `VNPT_SMARTCA_WEBHOOK_PUBLIC_URL` dùng `${VARIABLE?}`: bắt buộc khai báo nhưng được phép rỗng như cấu hình hiện tại. Không điền thời gian giả lập/callback giả để vượt validation.
+Compose yêu cầu `CORE_IMAGE` và đủ **67 biến runtime** từ `.env.prod`, không có fallback. Các cờ `SPRING_CLOUD_DISCOVERY_ENABLED`, `EUREKA_CLIENT_ENABLED` đặt cạnh `EUREKA_CLIENT_SERVICE_URL` trong nhóm Eureka. Mọi biến dùng `${VARIABLE:?}` để chặn thiếu/rỗng, trừ `HOMESPACE_TIME_SIMULATED_AT` và `VNPT_SMARTCA_WEBHOOK_PUBLIC_URL` dùng `${VARIABLE?}`: bắt buộc khai báo nhưng được phép rỗng như cấu hình hiện tại. Không điền thời gian giả lập/callback giả để vượt validation.
 
 `application.properties` đọc hai cờ Eureka từ env cho cả dev/prod, không ghi cứng `true`. Dev đặt biến trong nhóm **EUREKA SERVER** của `.env` theo `.env.example`; production dùng `.env.prod` rồi truyền qua Compose. Đặt cả hai `true` khi dùng Eureka; nếu chủ đích chạy standalone thì đặt cả hai `false`. Không lấy URL/credential production đưa vào file dev.
 
@@ -42,7 +42,16 @@ Cần `driver=overlay attachable=true`. Nếu chưa có mạng, hoàn tất infr
 | `CONTRACT_GOTENBERG_URL` | `http://gotenberg:3000` |
 | `GATEWAY_INTERNAL_SECRET` | Giống Gateway; không đổi để vượt lỗi auth |
 | `PAYMENT_PROOF_UPLOAD_PUBLIC_BASE_URL` | `https://api.homespace.id.vn` |
-| `PAYMENT_SEPAY_RETURN_URL` | `https://homespace.id.vn/dashboard/membership/return` |
+| PAYMENT_SERVICE_URL | http://hs-payment-service:8086 trên mạng nội bộ hs-network |
+| PAYMENT_INTERNAL_SECRET | Khóa nội bộ riêng khớp với hs-payment-service, tối thiểu 32 ký tự |
+
+### Triển khai cổng thanh toán hội viên
+
+1. Lưu cấu hình cũ và mã image Core để có thể quay lại. Chuyển 5 biến PAYMENT_SEPAY_* và 4 biến PAYMENT_ETH_* sang ứng dụng hs-payment-service. Giữ toàn bộ CONTRACT_DOCUMENT_REGISTRY_* tại Core.
+2. Triển khai hs-payment-service trước với JPA_DDL_AUTO=update trong môi trường Payment. Trên database homespace_core trống, Payment cần quyền tạo hai bảng membership_eth_wallet_challenges và provider_membership_settlements. Kiểm tra cả hai bảng sau khởi động và GET /health từ mạng nội bộ. Không tạo domain công khai cho service này.
+3. Cập nhật Notification trước Core để consumer mới ghi lịch xác nhận khi nhận sự kiện hội viên. Kiểm tra Kafka, Eureka, GATEWAY_INTERNAL_SECRET giữa Notification và Core. Cập nhật cả Compose và môi trường Core theo mẫu mới. Thêm hai biến trên, giữ nguyên URL IPN và URL quay về của SePay. Không để hai khóa nội bộ khác nhau giữa Core và service mới.
+4. Xác nhận bảng membership_payment_sagas có hai cột notification_event_id và notification_stored_at. Cập nhật Admin Portal và cấp quyền MEMBERSHIP_SETTLEMENT_MANAGE cho Admin. Với đơn thử, kiểm tra cả trạng thái tài chính và mốc đã lưu thông báo trong ứng dụng. Xem [hướng dẫn Saga](../../hs-payment-service/docs/MEMBERSHIP_PAYMENT_SAGA.md). Kiểm tra mua gói, mua lượt, hủy đơn, IPN lặp, thanh toán ETH đang chờ, phiếu thu và email trên môi trường thử trước khi chuyển production.
+5. Trước khi quay lại, tạm dừng mua mới và kiểm tra các Saga đang xử lý, gồm cả các khoản đã nhận chưa cấp quyền. Phiên bản cũ không phục hồi được các bước này. Sau khi xử lý xong, khôi phục image, Compose và bộ biến Core cũ gồm 9 biến provider trước khi dừng service mới. Không xóa bảng hoặc đổi khóa ký giao dịch đang chờ.
 
 Database `homespace_core` phải tồn tại. Init SQL chỉ chạy khi volume trống; nếu thiếu DB, kiểm tra bằng pgAdmin và xử lý có chủ đích, không reset/xóa volume để ép init.
 

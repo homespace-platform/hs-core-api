@@ -28,9 +28,9 @@ Rental contracts and templates, revisions and PDF documents, deposit agreements,
 
 ## Deposit and Payment Interactions
 
-- Deposit and payment truth lives in `hs-payment-service` (`PaymentRequest`, `DepositRecord`). Contract documents show it but do not own it. Do not change payment or deposit amounts from contract payloads.
+- Deposit and payment truth lives in `hs-billing-service` (`PaymentRequest`, `DepositRecord`). Contract documents show it but do not own it. Do not change payment or deposit amounts from contract payloads.
 - Keep `ContractDraftFunding`-style checks that tie draft amounts to confirmed funds.
-- A change to a public type shared with `hs-payment-service` must be checked in both modules.
+- A change to a public type shared with `hs-billing-service` must be checked in both modules.
 
 ## Amendments and Revisions
 
@@ -41,7 +41,7 @@ Rental contracts and templates, revisions and PDF documents, deposit agreements,
 
 Follow `docs/ai/verification.md`.
 - State the invariant being protected (who may act, which transition is allowed, what stays immutable) and test the denied and duplicate cases.
-- Check `hs-payment-service` and `hs-api-service` usages when a public type, event or endpoint changes.
+- Check `hs-billing-service` and `hs-api-service` usages when a public type, event or endpoint changes.
 - Example form, only if the test exists: `.\mvnw.cmd -pl hs-contract-service -am -Dtest=<ExistingTest> -Dsurefire.failIfNoSpecifiedTests=false test`.
 - Use database integration tests only for persistence, locking or migration changes.
 - Use the `contract-risk-review` skill when a deep contract or deposit review is requested; do not run it automatically.

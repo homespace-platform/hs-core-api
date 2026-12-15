@@ -98,13 +98,14 @@ Cấu hình chỉ qua biến môi trường (xem `.env.example`). Nhóm chính: 
 | `hs-user-service/` | Người dùng, KYC, đồng bộ Keycloak |
 | `hs-listing-service/` | Tin đăng, lịch hẹn, yêu cầu thuê, tiện ích xung quanh |
 | `hs-contract-service/` | Vòng đời hợp đồng, ký số, registry blockchain |
-| `hs-payment-service/` | Hóa đơn, SePay, VietQR, ETH |
+| `hs-billing-service/` | Hóa đơn thuê, VietQR, đơn và phiếu thu hội viên. Ứng dụng hs-payment-service riêng ký form SePay và xử lý kết nối ETH. |
 | `hs-storage-service/` | Upload S3 và tệp riêng tư |
 | `hs-common-service/` | Mã dùng chung |
 | `docs/` | Ghi chú thiết kế, ma trận nghiệm thu, hướng dẫn tích hợp |
 
 ## Tài liệu
 
+- [Saga thanh toán hội viên và hướng dẫn demo](../hs-payment-service/docs/MEMBERSHIP_PAYMENT_SAGA.md)
 - [Ma trận nghiệm thu vòng đời hợp đồng](docs/CONTRACT_LIFECYCLE_ACCEPTANCE_MATRIX.md)
 - [Vận hành quy trình thuê](docs/RENTAL_WORKFLOWS_OPERATIONS.md)
 - [Hóa đơn hằng tháng](docs/MONTHLY_BILLING.md)

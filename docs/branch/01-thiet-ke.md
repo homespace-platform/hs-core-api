@@ -8,7 +8,7 @@ Nguồn chuẩn [00-concept.md](00-concept.md). Tên bảng, trường và API d
 |---|---|
 | `hs-listing-service` | Chi nhánh hiện có, sơ đồ, phòng, liên kết phòng–tin, cổng kiểm tra liên kết trước khi xóa. |
 | `hs-contract-service` | Liên kết quản lý của HĐ thuê gốc, xếp phòng theo lịch thật, tổng quan theo lô. Cài cổng kiểm tra do listing khai báo, theo mẫu `RentalHoldProtectionChecker`. |
-| `hs-payment-service` | Khi cần, cung cấp phép đọc payment theo lô ở Phase 3–5. |
+| `hs-billing-service` | Khi cần, cung cấp phép đọc payment theo lô ở Phase 3–5. |
 | `hs-api-service` | Controller, lấy người dùng từ `CurrentUser`, phân quyền, nối các dịch vụ. |
 | `hs-web-app` | Màn hình và điều hướng, dùng axios qua Gateway. Làm web trước với dữ liệu giả theo hợp đồng API của phase. |
 

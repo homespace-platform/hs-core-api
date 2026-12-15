@@ -2,7 +2,7 @@
 
 Ngày 2026-11-26. Chỉ đọc code; **chưa chạy test / service nào**. Dòng được tìm trên mốc hiện tại.
 Ký hiệu: **[XM]** = XÁC MINH (thấy trong code) · **[SĐ]** = SUY ĐOÁN.
-Viết tắt: `L/` = `hs-listing-service/src/main/java/com/hs/listing/`, `C/` = `hs-contract-service/src/main/java/com/hs/contract/`, `P/` = `hs-payment-service/src/main/java/com/hs/payment/`.
+Viết tắt: `L/` = `hs-listing-service/src/main/java/com/hs/listing/`, `C/` = `hs-contract-service/src/main/java/com/hs/contract/`, `P/` = `hs-billing-service/src/main/java/com/hs/payment/`.
 Tên file: CSI = `C/service/impl/ContractServiceImpl`, CLS = `C/service/ContractLifecycleService`, MBS = `C/service/MonthlyBillingService`, CAS = `C/service/ContractAmendmentService`, PRS = `L/service/ParkingReservationService`.
 
 ## 0. Ba phát hiện ảnh hưởng thiết kế
@@ -58,7 +58,7 @@ Chỉ một chỗ: builder CSI:266 (cả hai đường tạo đều qua đây; H
 | Đọc | CAS:301 | `validateSigning` phụ lục |
 | Đọc | `C/service/AmendmentTermsBuilder`:37-47 | snapshot `listingBranchId` từ `revision.contract.branchId` |
 
-Không thấy đọc/ghi trong `hs-api-service`, `hs-payment-service`. Kết luận của concept (không tái dùng cột này) là đúng.
+Không thấy đọc/ghi trong `hs-api-service`, `hs-billing-service`. Kết luận của concept (không tái dùng cột này) là đúng.
 
 ### 2.4 Lỗi chỗ xe: **có thật theo code** [XM đường đi; chưa chạy tái hiện]
 

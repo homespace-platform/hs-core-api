@@ -5,7 +5,7 @@ Hợp đồng: 07 §1-3, §6, §8. Chỉ đọc. Không viết test (Codex). Kh�
 ## Trạng thái: XONG (2026-11-27). Bước kế: Codex viết P3-TEST-01.
 
 ## File cuối
-C = hs-contract-service/src/main/java/com/hs/contract, P = hs-payment-service/.../payment, L = hs-listing-service/.../listing
+C = hs-contract-service/src/main/java/com/hs/contract, P = hs-billing-service/.../payment, L = hs-listing-service/.../listing
 - Mới: hs-api-service/.../controller/listing/BranchOverviewController; C/service/{BranchOverviewService, BranchBillingPeriods}; C/dto/branch/{BranchOverviewResponse, BranchRentalRow, BranchInvoiceRow}; L/dto/response/BranchOverviewListingRow.
 - Sửa: C/dto/branch/BranchLeaseRow (+awaitingHandover, billingMonths(); giữ constructor 10 tham số), C/service/BranchRoomSchedule (+shownRooms dùng chung P2/P3; lease chờ bàn giao vẫn chiếm phòng), C/service/BranchAssignmentService (dùng shownRooms), C/repository/{BranchContractAssignmentRepository, MonthlyInvoiceRepository}, P/repository/{PaymentRequestRepository, PaymentLineItemRepository}, L/repository/BranchRoomListingRepository.
 
