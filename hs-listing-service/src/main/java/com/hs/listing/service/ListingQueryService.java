@@ -100,8 +100,7 @@ public class ListingQueryService {
         Listing listing = listingRepository.findByIdAndActiveTrue(listingId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROUTE_NOT_FOUND));
         boolean owner = viewerId != null && viewerId.equals(listing.getOwnerId());
-        boolean visibleListing = listing.getPendingEditId() == null
-                && (listing.getStatus() == ListingStatus.PUBLISHED || listing.getStatus() == ListingStatus.RESERVED);
+        boolean visibleListing = listing.visibleToVisitors();
         boolean hasRentalRequest = viewerId != null && rentalRequestRepository.existsByListingIdAndRenterId(listing.getId(), viewerId);
         if (!owner && !visibleListing && !hasRentalRequest) throw new AppException(ErrorCode.ROUTE_NOT_FOUND);
         return toDetail(listing, owner, owner, viewerId == null || viewerId.isBlank());

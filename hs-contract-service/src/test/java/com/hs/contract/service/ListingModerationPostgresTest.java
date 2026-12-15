@@ -7,6 +7,8 @@ import com.hs.contract.model.constant.ContractStatus;
 import com.hs.contract.repository.ContractClosureRepository;
 import com.hs.contract.repository.ContractRepository;
 import com.hs.listing.model.Listing;
+import com.hs.listing.model.ListingReport.Decision;
+import com.hs.listing.service.ListingReportService;
 import com.hs.listing.model.RentalRequest;
 import com.hs.listing.model.constant.*;
 import com.hs.listing.repository.ListingRepository;
@@ -40,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @TestPropertySource(properties={"spring.datasource.url=${HS_LISTING_REVIEW_PG_URL}",
         "spring.datasource.username=postgres","spring.datasource.password=review-test-only",
         "spring.jpa.hibernate.ddl-auto=create-drop","listing.publication-duration-days=30"})
-@Import(ListingStatusService.class)
+@Import({ListingStatusService.class, ListingReportService.class})
 class ListingModerationPostgresTest {
     @SpringBootConfiguration @EntityScan("com.hs")
     @EnableJpaRepositories(basePackageClasses={ListingRepository.class,ContractRepository.class})
@@ -50,6 +52,7 @@ class ListingModerationPostgresTest {
     @Autowired ContractRepository contracts;
     @Autowired ContractClosureRepository closures;
     @Autowired ListingStatusService statuses;
+    @Autowired ListingReportService reports;
     @Autowired EntityManager entityManager;
     @MockitoBean ViewingAppointmentService appointments;
     @MockitoBean com.hs.listing.notification.ListingNotificationWriter notifications;
@@ -71,6 +74,27 @@ class ListingModerationPostgresTest {
         return contracts.saveAndFlush(Contract.builder().contractNumber(UUID.randomUUID().toString())
                 .listingId(listing.getId()).rentalRequestId(UUID.randomUUID().toString()).landlordId("owner").tenantId("tenant")
                 .templateId("template").templateVersionId("version").status(status).build());
+    }
+
+    @Test void listingReportIsDurableAndOnlyAdminReasonReachesListing() {
+        var item = listing();
+        item.setStatus(ListingStatus.PUBLISHED);
+        listings.saveAndFlush(item);
+        reports.submit(item.getId(), "visitor", "private details");
+        entityManager.flush();
+        entityManager.clear();
+        var pending = reports.list(false, 1, 5).getResult().getFirst();
+        assertEquals(ListingStatus.PUBLISHED, pending.status());
+        assertEquals("private details", pending.reason());
+        reports.decide(pending.id(), "admin", Decision.VIOLATION, "wrong price");
+        entityManager.flush();
+        entityManager.clear();
+        assertEquals(0, reports.list(false, 1, 5).getTotalElements());
+        var processed = reports.list(true, 1, 5).getResult().getFirst();
+        assertEquals(Decision.VIOLATION, processed.decision());
+        assertEquals(ListingStatus.VIOLATION, processed.status());
+        assertEquals("wrong price", listings.findById(item.getId()).orElseThrow().getStatusReason());
+        assertThrows(AppException.class, () -> reports.decide(pending.id(), "second-admin", Decision.DISMISS, "stale tab"));
     }
 
     @Test void acceptedRentalBlocksPublicationDespiteAnIncorrectPendingStatus() {

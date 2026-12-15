@@ -41,6 +41,10 @@ class AdminPermissionSecurityTest {
     @Configuration
     @EnableMethodSecurity(proxyTargetClass = true)
     static class Config {
+        @Bean ListingAdminController listings() {
+            return new ListingAdminController(mock(com.hs.listing.service.ListingAdminService.class),
+                    mock(com.hs.listing.service.ListingReportService.class));
+        }
         @Bean MembershipSagaAdminController sagaController() {
             return new MembershipSagaAdminController(mock(com.hs.payment.membership.MembershipSagaRepository.class),
                     mock(com.hs.payment.membership.MembershipSagaOrchestrator.class));
@@ -49,6 +53,20 @@ class AdminPermissionSecurityTest {
         @Bean RoleService roles() { return mock(RoleService.class); }
         @Bean UserAdminController userController(UserService s) { return new UserAdminController(s); }
         @Bean RoleAdminController roleController(RoleService s) { return new RoleAdminController(s); }
+    }
+
+    @Test void reportsRequireAdminViewAndModerate() {
+        try (var ctx = new AnnotationConfigApplicationContext(Config.class)) {
+            var c = ctx.getBean(ListingAdminController.class);
+            for (String[] roles : List.of(new String[]{"ADMIN","LISTING_VIEW"},
+                    new String[]{"ADMIN","LISTING_MODERATE"}, new String[]{"USER","LISTING_VIEW","LISTING_MODERATE"})) {
+                login(roles);
+                assertThrows(AccessDeniedException.class, () -> c.reports(false, 1, 10));
+                assertThrows(AccessDeniedException.class, () -> c.decideReport("id", null));
+            }
+            login("ADMIN", "LISTING_VIEW", "LISTING_MODERATE");
+            c.reports(false, 1, 10);
+        }
     }
 
     @Test void settlementRequiresBothAdminAndDedicatedPermission() {

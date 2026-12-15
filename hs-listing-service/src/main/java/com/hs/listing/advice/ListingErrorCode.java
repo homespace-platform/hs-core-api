@@ -7,6 +7,8 @@ import org.springframework.http.HttpStatusCode;
 
 @Getter
 public enum ListingErrorCode implements AppException.ErrorCode {
+    REPORT_PENDING(4108, "Bạn đã báo cáo tin này. Quản trị viên đang xem xét.", HttpStatus.CONFLICT),
+    REPORT_DECIDED(4109, "Báo cáo này đã được xử lý.", HttpStatus.CONFLICT),
     LISTING_NOT_FOUND(4001, "Listing not found", HttpStatus.NOT_FOUND),
     LISTING_FORBIDDEN(4002, "You do not have permission to access this listing", HttpStatus.FORBIDDEN),
     INVALID_LISTING_STATUS_TRANSITION(4003, "Invalid listing status transition", HttpStatus.CONFLICT),

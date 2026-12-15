@@ -8,6 +8,8 @@ import com.hs.listing.dto.request.*;
 import com.hs.listing.dto.response.*;
 import com.hs.listing.model.constant.*;
 import com.hs.listing.service.ListingAdminService;
+import com.hs.listing.service.ListingReportService;
+import com.hs.listing.model.ListingReport.Decision;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -26,6 +28,27 @@ import java.time.LocalDate;
 @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('LISTING_VIEW')")
 public class ListingAdminController {
     private final ListingAdminService adminService;
+    private final ListingReportService reports;
+
+    @GetMapping("/reports")
+    @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('LISTING_VIEW') and hasAuthority('LISTING_MODERATE')")
+    public PageResponse<ListingReportService.ReportView> reports(
+            @RequestParam(defaultValue = "false") boolean resolved,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return reports.list(resolved, page, size);
+    }
+
+    public record ReportDecision(@jakarta.validation.constraints.NotNull Decision decision,
+                                 @jakarta.validation.constraints.NotBlank
+                                 @jakarta.validation.constraints.Size(max = 1000) String note) {}
+
+    @PatchMapping("/reports/{reportId}")
+    @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('LISTING_VIEW') and hasAuthority('LISTING_MODERATE')")
+    public ApiResponse<Void> decideReport(@PathVariable String reportId, @Valid @RequestBody ReportDecision request) {
+        reports.decide(reportId, currentUserId(), request.decision(), request.note());
+        return ApiResponse.<Void>builder().message("Đã xử lý báo cáo.").build();
+    }
 
     @GetMapping
     public PageResponse<AdminListingSummaryResponse> findAll(

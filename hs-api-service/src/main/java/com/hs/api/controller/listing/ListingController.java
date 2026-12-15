@@ -10,6 +10,7 @@ import com.hs.listing.dto.response.CreateListingResponse;
 import com.hs.listing.dto.response.ListingDetailResponse;
 import com.hs.listing.dto.response.MyListingSummaryResponse;
 import com.hs.listing.service.ListingQueryService;
+import com.hs.listing.service.ListingReportService;
 import com.hs.listing.service.ListingService;
 import com.hs.listing.service.ListingStatusService;
 import com.hs.listing.model.constant.ListingStatus;
@@ -32,6 +33,19 @@ public class ListingController {
     private final ListingQueryService listingQueryService;
     private final ListingStatusService listingStatusService;
     private final KycGateService kycGateService;
+    private final ListingReportService reports;
+
+    public record ReportRequest(@jakarta.validation.constraints.NotBlank
+                                @jakarta.validation.constraints.Size(max = 1000) String reason) {}
+
+    @PostMapping("/{listingId}/reports")
+    @RequiresCompleteProfile
+    @PreAuthorize("hasAuthority('COMPLAINT_CREATE')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<Void> report(@PathVariable String listingId, @Valid @RequestBody ReportRequest request) {
+        reports.submit(listingId, currentUserId(), request.reason());
+        return ApiResponse.<Void>builder().message("Đã gửi báo cáo cho quản trị viên.").build();
+    }
 
     @RequiresCompleteProfile
     @PreAuthorize("hasAuthority('LISTING_POST')")

@@ -53,6 +53,10 @@ public class Listing extends BaseEntity {
     @Column(name = "review_origin_status", length = 32)
     private ListingStatus reviewOriginStatus;
 
+    public boolean visibleToVisitors() {
+        return pendingEditId == null && (status == ListingStatus.PUBLISHED || status == ListingStatus.RESERVED);
+    }
+
     public ListingStatus getOperationalStatus() {
         return status == ListingStatus.PENDING_REVIEW && reviewOperationalStatus != null ? reviewOperationalStatus : status;
     }

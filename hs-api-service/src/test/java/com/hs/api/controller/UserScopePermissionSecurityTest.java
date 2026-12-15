@@ -2,6 +2,8 @@ package com.hs.api.controller;
 
 import com.hs.api.advice.handler.GlobalException;
 import com.hs.api.controller.listing.FavoriteController;
+import com.hs.api.controller.listing.ListingController;
+import com.hs.listing.service.ListingReportService;
 import com.hs.common.context.UserContext;
 import com.hs.common.context.UserContextHolder;
 import com.hs.common.security.Permissions;
@@ -43,6 +45,7 @@ class UserScopePermissionSecurityTest {
 
     private static final Map<String, String> EXPECTED = Map.ofEntries(
             Map.entry("ListingController.upsert", Permissions.LISTING_POST),
+            Map.entry("ListingController.report", Permissions.COMPLAINT_CREATE),
             Map.entry("ListingController.changeStatus", Permissions.LISTING_POST),
             Map.entry("ListingController.hide", Permissions.LISTING_POST),
             Map.entry("PropertyBranchController.createBranch", Permissions.LISTING_POST),
@@ -115,6 +118,10 @@ class UserScopePermissionSecurityTest {
 
     @Configuration @EnableMethodSecurity(proxyTargetClass = true)
     static class Config {
+        @Bean ListingReportService reports() { return mock(ListingReportService.class); }
+        @Bean ListingController listingController(ListingReportService reports) {
+            return new ListingController(null, null, null, null, reports);
+        }
         @Bean ListingFavoriteService favorites() { return mock(ListingFavoriteService.class); }
         @Bean FavoriteController favoriteController(ListingFavoriteService s) { return new FavoriteController(s); }
     }
@@ -123,6 +130,24 @@ class UserScopePermissionSecurityTest {
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 "u-1", "n/a", Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
         UserContextHolder.set(new UserContext("u-1", null));
+    }
+
+    @Test void listingReportRequiresPermissionValidReasonAndUsesVerifiedUser() throws Exception {
+        try (var ctx = new AnnotationConfigApplicationContext(Config.class)) {
+            var mvc = standaloneSetup(ctx.getBean(ListingController.class))
+                    .setControllerAdvice(new GlobalException()).build();
+            var reports = ctx.getBean(ListingReportService.class);
+            var url = "/listings/l-1/reports";
+            var json = "{\"reason\":\"wrong price\"}";
+            login("USER");
+            mvc.perform(post(url).contentType("application/json").content(json)).andExpect(status().isForbidden());
+            login("USER", Permissions.COMPLAINT_CREATE);
+            mvc.perform(post(url).contentType("application/json").content("{\"reason\":\"   \"}"))
+                    .andExpect(status().is4xxClientError());
+            org.mockito.Mockito.verifyNoInteractions(reports);
+            mvc.perform(post(url).contentType("application/json").content(json)).andExpect(status().isCreated());
+            org.mockito.Mockito.verify(reports).submit("l-1", "u-1", "wrong price");
+        }
     }
 
     @Test void deniedPermissionIs403ApiResponseAndGrantedPermissionPasses() throws Exception {
