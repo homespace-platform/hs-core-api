@@ -840,7 +840,8 @@ class ListingServiceTest {
     @ParameterizedTest
     @CsvSource({"PUBLISHED,true,PUBLISHED", "PUBLISHED,false,REJECTED", "HIDDEN,true,HIDDEN", "HIDDEN,false,HIDDEN",
             "RESERVED,true,RESERVED", "RESERVED,false,RESERVED", "RENTED,true,RENTED", "RENTED,false,RENTED",
-            "EXPIRED,true,EXPIRED", "EXPIRED,false,REJECTED"})
+            "EXPIRED,true,EXPIRED", "EXPIRED,false,REJECTED",
+            "VIOLATION,true,PUBLISHED", "VIOLATION,false,VIOLATION"})
     void editNotificationUsesTheExplicitDecisionAndExactEditVersion(ListingStatus initial, boolean approve, ListingStatus expected) {
         var f = new NotificationFixture(); f.listing.setStatus(initial);
         if (initial == ListingStatus.EXPIRED) f.listing.setExpiresAt(java.time.Instant.now().minusSeconds(10));
@@ -872,6 +873,30 @@ class ListingServiceTest {
         verifyNoInteractions(f.outbox);
         f.service.decideEdit("admin", "listing", second, false, "reason");
         assertTrue(f.event().getPayload().contains(second)); assertFalse(f.event().getPayload().contains(first));
+    }
+
+    @Test
+    void violationCorrectionIsPrivateReviewOnlyAndCannotBeClonedOrSelfPublished() {
+        var f = new NotificationFixture();
+        f.listing.setStatus(ListingStatus.VIOLATION);
+        var deadline = f.listing.getExpiresAt();
+        var request = createDummyRequest(null, "listing", "R202", ListingSubmissionAction.SUBMIT_FOR_REVIEW);
+        assertThrows(AppException.class, () -> f.service.upsert("another-owner", request));
+        assertThrows(AppException.class, () -> f.service.upsert("persisted-owner", createDummyRequest(null, "listing")));
+        var submitted = f.service.upsert("persisted-owner", request);
+        assertEquals(ListingStatus.PENDING_REVIEW, submitted.status());
+        assertEquals(ListingStatus.VIOLATION, submitted.operationalStatus());
+        assertFalse(f.listing.visibleToVisitors());
+        when(f.listings.findByIdAndActiveTrue("listing")).thenReturn(Optional.of(f.listing));
+        assertThrows(AppException.class, () -> f.service.upsert("persisted-owner", createDummyRequest("listing", null)));
+        f.service.decideEdit("persisted-owner", "listing", submitted.pendingEditId(), false, "Sai ảnh");
+        assertEquals("Sai ảnh", f.listing.getStatusReason());
+        assertEquals(ListingStatus.VIOLATION, f.listing.getStatus());
+        assertTrue(f.event().getPayload().contains("LISTING_EDIT_REJECTED"));
+        var retry = f.service.upsert("persisted-owner", request);
+        f.service.decideEdit("admin", "listing", retry.pendingEditId(), true, null);
+        assertTrue(f.listing.visibleToVisitors());
+        assertEquals(deadline, f.listing.getExpiresAt());
     }
 
     @Test

@@ -144,6 +144,22 @@ class ListingAiReviewServiceTest {
         verify(listings).save(listing); verifyNoInteractions(admin);
     }
 
+    @Test void violationCorrectionsFollowNormalAiDecisionsForTheCurrentEditOnly() {
+        var listing = pending("l");
+        listing.setReviewOperationalStatus(ListingStatus.VIOLATION);
+        listing.setPendingEditId("edit");
+        lock(listing);
+        assertThrows(AppException.class, () -> service.review("l",
+                new ReviewRequest("old-edit", "APPROVE", true, List.of(), null)));
+        verifyNoInteractions(admin);
+        assertTrue(service.review("l", new ReviewRequest("edit", "APPROVE", true, List.of(), null)).applied());
+        verify(admin).decideEdit("SYSTEM", "l", "edit", true, "Tự động duyệt bởi AI");
+
+        listing.setPendingEditId("next");
+        assertTrue(service.review("l", new ReviewRequest("next", "REJECT", true, List.of("Ảnh mờ"), null)).applied());
+        verify(admin).decideEdit(eq("SYSTEM"), eq("l"), eq("next"), eq(false), contains("Ảnh mờ"));
+    }
+
     @Test void approveWithoutAutoApplyOnlyStores() {
         var listing = pending("l"); lock(listing);
         var result = service.review("l", new ReviewRequest("submit:" + SUBMITTED, "APPROVE", false, List.of(), null));

@@ -330,6 +330,11 @@ public class ListingStatusService {
     @Transactional
     public void beginContentReview(Listing listing, String actorId) {
         ListingStatus previous = listing.getStatus();
+        if (listing.getOperationalStatus() == ListingStatus.VIOLATION) {
+            requireUnoccupied(listing);
+            if (previous == ListingStatus.VIOLATION && !hasRemainingPublicationWindow(listing))
+                memberships.reserve(listing, false);
+        }
         if (listing.getReviewOperationalStatus() == null) {
             listing.setReviewOperationalStatus(previous); listing.setReviewOriginStatus(previous);
         }
@@ -348,8 +353,17 @@ public class ListingStatusService {
         ListingStatus operational = listing.getOperationalStatus();
         ListingStatus origin = listing.getReviewOriginStatus() == null ? operational : listing.getReviewOriginStatus();
         ListingStatus target = operational;
+        boolean renew = false;
+        if (operational == ListingStatus.VIOLATION) {
+            boolean reserved = listing.getPublicationReservation() != null;
+            if (reserved) memberships.finish(listing, approve);
+            // A correction submitted during the paid window must never silently buy a new one.
+            renew = approve && reserved;
+            if (approve) target = renew || hasRemainingPublicationWindow(listing)
+                    ? ListingStatus.PUBLISHED : ListingStatus.EXPIRED;
+        }
         boolean publicationReview = origin == ListingStatus.PUBLISHED || origin == ListingStatus.EXPIRED;
-        if (target == ListingStatus.PUBLISHED && listing.getExpiresAt() != null && !hasRemainingPublicationWindow(listing))
+        if (!renew && target == ListingStatus.PUBLISHED && listing.getExpiresAt() != null && !hasRemainingPublicationWindow(listing))
             target = ListingStatus.EXPIRED;
         if (publicationReview && (operational == ListingStatus.PUBLISHED || operational == ListingStatus.EXPIRED))
             target = approve ? (hasRemainingPublicationWindow(listing) ? ListingStatus.PUBLISHED : ListingStatus.EXPIRED)
@@ -359,7 +373,7 @@ public class ListingStatusService {
         // Shown to the owner: the reason alone, never the internal edit id.
         change(listing, target, reason == null || reason.isBlank()
                         ? (approve ? "Đã duyệt nội dung chỉnh sửa." : "Từ chối nội dung chỉnh sửa.") : reason.trim(),
-                actorId, ListingStatusActorType.ADMIN, false, false);
+                actorId, ListingStatusActorType.ADMIN, false, renew);
         cancelAppointmentsIfUnavailable(listing,operational,target,actorId);
     }
 

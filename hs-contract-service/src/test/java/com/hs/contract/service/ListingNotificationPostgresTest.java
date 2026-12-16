@@ -15,6 +15,8 @@ import com.hs.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -182,17 +184,18 @@ class ListingNotificationPostgresTest {
         assertTrue(outbox.findAll().getFirst().getPayload().contains("LISTING_APPROVED"));
     }
 
-    @Test
-    void editRejectionRestoresHiddenAndIsStaleOnRepeat() {
+    @ParameterizedTest
+    @EnumSource(value = ListingStatus.class, names = {"HIDDEN", "VIOLATION"})
+    void editRejectionRestoresNonPublicStatusAndIsStaleOnRepeat(ListingStatus original) {
         String editId = UUID.randomUUID().toString();
         tx.executeWithoutResult(status -> {
             var listing = listings.findByIdForUpdate(listingId).orElseThrow();
             listing.setPendingEditId(editId); listing.setPendingEditPayload("{\"title\":\"unapproved secret\"}");
-            listing.setReviewOriginStatus(ListingStatus.HIDDEN); listing.setReviewOperationalStatus(ListingStatus.HIDDEN);
+            listing.setReviewOriginStatus(original); listing.setReviewOperationalStatus(original);
             listings.save(listing);
         });
         content.decideEdit("admin", listingId, editId, false, "reason");
-        assertEquals(ListingStatus.HIDDEN, current().getStatus()); assertNull(current().getPendingEditId());
+        assertEquals(original, current().getStatus()); assertNull(current().getPendingEditId());
         assertThrows(AppException.class, () -> content.decideEdit("admin", listingId, editId, false, "reason"));
         assertEquals(1, outbox.count());
         var event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(outbox.findAll().getFirst().getPayload());

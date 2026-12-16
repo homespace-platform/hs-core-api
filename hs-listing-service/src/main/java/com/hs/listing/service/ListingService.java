@@ -83,13 +83,10 @@ public class ListingService {
             if (l.getStatus() == ListingStatus.RENTED_EXTERNALLY) {
                 throw new AppException(com.hs.listing.advice.ListingErrorCode.LISTING_RENTED_EXTERNALLY);
             }
-            if (l.getStatus() == ListingStatus.VIOLATION) {
-                throw new AppException(com.hs.listing.advice.ListingErrorCode.LISTING_LOCKED_BY_VIOLATION);
-            }
             // An edit goes to review (accept is blocked meanwhile) and may change the price: answer the proposals first.
             if (l.getStatus() == ListingStatus.PUBLISHED && priceNegotiations != null) priceNegotiations.requireNoPending(l.getId());
         }
-        if (updating && CONTENT_REVIEW.contains(l.getOperationalStatus())) {
+        if (updating && (l.getOperationalStatus() == ListingStatus.VIOLATION || CONTENT_REVIEW.contains(l.getOperationalStatus()))) {
             if (r.submissionAction() != ListingSubmissionAction.SUBMIT_FOR_REVIEW)
                 throw error(409, "LISTING_EDIT_REVIEW_REQUIRED", "Gửi bản sửa để quản trị viên duyệt.");
             validate(r, l);
@@ -114,7 +111,7 @@ public class ListingService {
             if (!ownerId.equals(sourceListing.getOwnerId())) {
                 throw error(403, "SOURCE_LISTING_FORBIDDEN", "Bạn không có quyền nhân bản tin đăng của người khác");
             }
-            if (sourceListing.getStatus() == ListingStatus.VIOLATION) {
+            if (sourceListing.getOperationalStatus() == ListingStatus.VIOLATION) {
                 throw new AppException(com.hs.listing.advice.ListingErrorCode.LISTING_LOCKED_BY_VIOLATION);
             }
         }
@@ -228,7 +225,7 @@ public class ListingService {
         if (request.duplicateSourceListingId() != null && !request.duplicateSourceListingId().isBlank()) {
             sourceListing = listingRepository.findByIdAndActiveTrue(request.duplicateSourceListingId())
                     .orElseThrow(() -> error(404, "SOURCE_LISTING_NOT_FOUND", "Tin gốc không tồn tại hoặc đã bị xóa"));
-            if (sourceListing.getStatus() == ListingStatus.VIOLATION) {
+            if (sourceListing.getOperationalStatus() == ListingStatus.VIOLATION) {
                 throw new AppException(com.hs.listing.advice.ListingErrorCode.LISTING_LOCKED_BY_VIOLATION);
             }
         }
@@ -293,8 +290,9 @@ public class ListingService {
         if (editId == null || !editId.equals(listing.getPendingEditId()))
             throw error(409, "LISTING_EDIT_STALE", "Bản sửa đã thay đổi hoặc đã được xử lý.");
         String previousBranchId = listing.getBranchId();
+        boolean violationReview = listing.getOperationalStatus() == ListingStatus.VIOLATION;
         if (approve) {
-            if (!CONTENT_REVIEW.contains(listing.getOperationalStatus()))
+            if (!violationReview && !CONTENT_REVIEW.contains(listing.getOperationalStatus()))
                 throw error(409, "LISTING_EDIT_BLOCKED", "Trạng thái hiện tại không cho phép duyệt bản sửa.");
             CreateListingRequest edit = pendingEdit(listing);
             validate(edit, listing);
@@ -316,7 +314,8 @@ public class ListingService {
         listing.setPendingEditPayload(null);
         Listing saved = listingRepository.save(listing);
         // Driven by the decision and the captured editId, not by the resulting listing status.
-        notifications.enqueue(saved, adminId, approve
+        // Keep the correction result in the owner's inbox even if they also moderated the listing.
+        notifications.enqueue(saved, violationReview ? null : adminId, approve
                 ? com.hs.listing.notification.ListingNotificationWriter.Event.LISTING_EDIT_APPROVED
                 : com.hs.listing.notification.ListingNotificationWriter.Event.LISTING_EDIT_REJECTED, editId, null);
         if (approve) {

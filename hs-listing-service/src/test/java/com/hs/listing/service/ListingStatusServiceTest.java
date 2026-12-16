@@ -41,6 +41,36 @@ class ListingStatusServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void expiredViolationReservesOnceAndOnlyConsumesOnApproval(boolean approve) {
+        var quota = mock(com.hs.listing.membership.MembershipService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "memberships", quota);
+        var item = listing(ListingStatus.VIOLATION);
+        item.setExpiresAt(Instant.now().minusSeconds(60));
+        service.beginContentReview(item, "owner-1");
+        item.setPublicationReservation("FREE");
+        service.beginContentReview(item, "owner-1");
+        verify(quota).reserve(item, false);
+        service.finishContentReview(item, "admin", approve, "reason");
+        verify(quota).finish(item, approve);
+        assertEquals(approve ? ListingStatus.PUBLISHED : ListingStatus.VIOLATION, item.getStatus());
+        assertEquals(approve, item.getExpiresAt().isAfter(Instant.now()));
+    }
+
+    @Test
+    void violationCorrectionCannotBypassOccupancyOrSilentlyRenewWhenExpiringInReview() {
+        var item = listing(ListingStatus.VIOLATION);
+        item.setExpiresAt(Instant.now().plusSeconds(60));
+        when(listings.hasOccupiedRental(item.getId())).thenReturn(true);
+        assertThrows(AppException.class, () -> service.beginContentReview(item, "owner-1"));
+        when(listings.hasOccupiedRental(item.getId())).thenReturn(false);
+        service.beginContentReview(item, "owner-1");
+        item.setExpiresAt(Instant.now().minusSeconds(1));
+        service.finishContentReview(item, "admin", true, null);
+        assertEquals(ListingStatus.EXPIRED, item.getStatus());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
             "PENDING_REVIEW,PUBLISHED,LISTING_APPROVED", "VIOLATION,PUBLISHED,LISTING_APPROVED",
             "PENDING_REVIEW,REJECTED,LISTING_REJECTED", "PUBLISHED,EXPIRED,LISTING_EXPIRED",
