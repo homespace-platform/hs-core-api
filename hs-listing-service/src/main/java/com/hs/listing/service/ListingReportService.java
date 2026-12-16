@@ -40,21 +40,32 @@ public class ListingReportService {
         reports.save(new ListingReport(listing, reporterId, reason.strip()));
     }
 
+    private static String decisionBlock(String adminId, Listing listing, ListingReport report) {
+        if (adminId.equals(listing.getOwnerId()))
+            return "Bạn là chủ tin đăng này. Vui lòng nhờ quản trị viên khác xử lý báo cáo.";
+        if (adminId.equals(report.getReporterId()))
+            return "Bạn đã gửi báo cáo này. Vui lòng nhờ quản trị viên khác xử lý.";
+        return null;
+    }
+
     public record ReportView(String id, String listingId, String title, ListingStatus status,
-                             String reason, Instant reportedAt, Decision decision, String decisionNote, Instant decidedAt) {
-        static ReportView from(ListingReport report) {
+                             String reason, Instant reportedAt, Decision decision, String decisionNote, Instant decidedAt,
+                             String decisionBlockedReason) {
+        static ReportView from(ListingReport report, String adminId) {
             var listing = report.getListing();
             return new ReportView(report.getId(), listing.getId(), listing.getTitle(), listing.getStatus(),
-                    report.getReason(), report.getReportedAt(), report.getDecision(), report.getDecisionNote(), report.getDecidedAt());
+                    report.getReason(), report.getReportedAt(), report.getDecision(), report.getDecisionNote(), report.getDecidedAt(),
+                    report.getDecision() == null ? decisionBlock(adminId, listing, report) : null);
         }
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<ReportView> list(boolean resolved, int page, int size) {
+    public PageResponse<ReportView> list(String adminId, boolean resolved, int page, int size) {
+        requireActor(adminId);
         var request = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC,
                 resolved ? "decidedAt" : "reportedAt", "id"));
         var result = resolved ? reports.findByDecisionIsNotNull(request) : reports.findByDecisionIsNull(request);
-        return new PageResponse<>(result.map(ReportView::from));
+        return new PageResponse<>(result.map(report -> ReportView.from(report, adminId)));
     }
 
     @Transactional
@@ -64,8 +75,8 @@ public class ListingReportService {
         if (report.getDecision() != null) throw new AppException(ListingErrorCode.REPORT_DECIDED);
         var listing = listings.findByIdForUpdate(report.getListing().getId())
                 .orElseThrow(() -> new AppException(ListingErrorCode.LISTING_NOT_FOUND));
-        if (adminId.equals(listing.getOwnerId()) || adminId.equals(report.getReporterId()))
-            throw new AppException(ErrorCode.UNAUTHORIZED, "Cần quản trị viên khác xử lý báo cáo này.");
+        String blocked = decisionBlock(adminId, listing, report);
+        if (blocked != null) throw new AppException(ListingErrorCode.LISTING_FORBIDDEN, blocked);
         if (decision == Decision.VIOLATION) {
             if (listing.getStatus() != ListingStatus.PUBLISHED || listing.getPendingEditId() != null
                     || statuses.hasProtectedRental(listing))

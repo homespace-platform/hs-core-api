@@ -61,8 +61,15 @@ class ListingReportServiceTest {
     }
 
     @Test void noSelfModerationAndNoLockAfterReservationOrContract() {
-        for (var id : new String[]{"visitor", "owner"})
-            assertThrows(AppException.class, () -> service.decide("r", id, Decision.DISMISS, "test"));
+        for (var id : new String[]{"visitor", "owner"}) {
+            String reason = ListingReportService.ReportView.from(report, id).decisionBlockedReason();
+            assertTrue(reason.contains(id.equals("owner") ? "chủ tin" : "đã gửi"));
+            for (var decision : Decision.values()) {
+                var error = assertThrows(AppException.class, () -> service.decide("r", id, decision, "test"));
+                assertEquals(403, error.getStatusCode().value());
+                assertEquals(reason, error.getMessage());
+            }
+        }
         listing.setStatus(ListingStatus.RESERVED);
         assertThrows(AppException.class, () -> service.decide("r", "admin", Decision.VIOLATION, "lock"));
         listing.setStatus(ListingStatus.PUBLISHED);

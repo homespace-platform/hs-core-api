@@ -36,7 +36,7 @@ public class ListingAdminController {
             @RequestParam(defaultValue = "false") boolean resolved,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return reports.list(resolved, page, size);
+        return reports.list(currentUserId(), resolved, page, size);
     }
 
     public record ReportDecision(@jakarta.validation.constraints.NotNull Decision decision,
