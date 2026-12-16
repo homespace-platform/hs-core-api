@@ -60,21 +60,27 @@ class ListingReportServiceTest {
         assertEquals(Decision.VIOLATION, report.getDecision());
     }
 
-    @Test void noSelfModerationAndNoLockAfterReservationOrContract() {
-        for (var id : new String[]{"visitor", "owner"}) {
-            String reason = ListingReportService.ReportView.from(report, id).decisionBlockedReason();
-            assertTrue(reason.contains(id.equals("owner") ? "chủ tin" : "đã gửi"));
-            for (var decision : Decision.values()) {
-                var error = assertThrows(AppException.class, () -> service.decide("r", id, decision, "test"));
-                assertEquals(403, error.getStatusCode().value());
-                assertEquals(reason, error.getMessage());
-            }
+    @Test void adminOwnerMayDismissAnotherPersonsReport() {
+        assertNull(ListingReportService.ReportView.from(report, "owner").decisionBlockedReason());
+        service.decide("r", "owner", Decision.DISMISS, "reviewed");
+        assertEquals("owner", report.getDecidedBy());
+        assertEquals(Decision.DISMISS, report.getDecision());
+        verifyNoInteractions(statuses);
+    }
+
+    @Test void reporterCannotDecideAndProtectedRentalsCannotBeLocked() {
+        String reason = ListingReportService.ReportView.from(report, "visitor").decisionBlockedReason();
+        assertTrue(reason.contains("đã gửi"));
+        for (var decision : Decision.values()) {
+            var error = assertThrows(AppException.class, () -> service.decide("r", "visitor", decision, "test"));
+            assertEquals(403, error.getStatusCode().value());
+            assertEquals(reason, error.getMessage());
         }
         listing.setStatus(ListingStatus.RESERVED);
         assertThrows(AppException.class, () -> service.decide("r", "admin", Decision.VIOLATION, "lock"));
         listing.setStatus(ListingStatus.PUBLISHED);
         when(statuses.hasProtectedRental(listing)).thenReturn(true);
-        assertThrows(AppException.class, () -> service.decide("r", "admin", Decision.VIOLATION, "lock"));
+        assertThrows(AppException.class, () -> service.decide("r", "owner", Decision.VIOLATION, "lock"));
         verify(statuses, never()).changeByAdmin(any(), any(), any(), any());
         assertNull(report.getDecision());
     }

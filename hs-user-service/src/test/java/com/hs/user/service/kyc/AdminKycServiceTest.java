@@ -97,13 +97,17 @@ class AdminKycServiceTest {
         verify(notices).enqueueKyc(v.getValue(), AccountNotificationWriter.KycEvent.KYC_VERIFIED);
     }
 
-    @Test void adminOverwritesAlreadyVerifiedUserKeepingTheSameRecord() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"alice", "actor"})
+    void adminCanOverwriteVerifiedKycForSelfOrAnotherAccount(String target) {
         login("ADMIN", "KYC_MANAGE");
-        var old = KycVerification.builder().id("v1").userId("alice").provider(KycProvider.VNPT).providerSessionId("s")
+        when(users.existsById(target)).thenReturn(true);
+        when(claims.claimInCurrentTransaction(eq(target), anyString())).thenReturn(true);
+        var old = KycVerification.builder().id("v1").userId(target).provider(KycProvider.VNPT).providerSessionId("s")
                 .status(KycStatus.VERIFIED).verifiedAt(Instant.EPOCH).build();
-        when(verifications.findFirstByUserIdAndStatusOrderByVerifiedAtDesc("alice", KycStatus.VERIFIED)).thenReturn(Optional.of(old));
+        when(verifications.findFirstByUserIdAndStatusOrderByVerifiedAtDesc(target, KycStatus.VERIFIED)).thenReturn(Optional.of(old));
         when(verifications.lockById("v1")).thenReturn(Optional.of(old));
-        var out = service.set("alice", req());
+        var out = service.set(target, req());
         assertEquals("v1", old.getId());
         assertEquals(KycProvider.ADMIN, old.getProvider());
         assertTrue(old.getVerifiedAt().isAfter(Instant.EPOCH));

@@ -83,13 +83,11 @@ class ListingModerationPostgresTest {
         reports.submit(item.getId(), "visitor", "private details");
         entityManager.flush();
         entityManager.clear();
-        var ownerView = reports.list("owner", false, 1, 5).getResult().getFirst();
-        assertTrue(ownerView.decisionBlockedReason().contains("chủ tin"));
-        var pending = reports.list("admin", false, 1, 5).getResult().getFirst();
+        var pending = reports.list("owner", false, 1, 5).getResult().getFirst();
         assertNull(pending.decisionBlockedReason());
         assertEquals(ListingStatus.PUBLISHED, pending.status());
         assertEquals("private details", pending.reason());
-        reports.decide(pending.id(), "admin", Decision.VIOLATION, "wrong price");
+        reports.decide(pending.id(), "owner", Decision.VIOLATION, "wrong price");
         entityManager.flush();
         entityManager.clear();
         assertEquals(0, reports.list("admin", false, 1, 5).getTotalElements());

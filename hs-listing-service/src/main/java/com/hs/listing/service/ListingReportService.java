@@ -40,9 +40,7 @@ public class ListingReportService {
         reports.save(new ListingReport(listing, reporterId, reason.strip()));
     }
 
-    private static String decisionBlock(String adminId, Listing listing, ListingReport report) {
-        if (adminId.equals(listing.getOwnerId()))
-            return "Bạn là chủ tin đăng này. Vui lòng nhờ quản trị viên khác xử lý báo cáo.";
+    private static String decisionBlock(String adminId, ListingReport report) {
         if (adminId.equals(report.getReporterId()))
             return "Bạn đã gửi báo cáo này. Vui lòng nhờ quản trị viên khác xử lý.";
         return null;
@@ -55,7 +53,7 @@ public class ListingReportService {
             var listing = report.getListing();
             return new ReportView(report.getId(), listing.getId(), listing.getTitle(), listing.getStatus(),
                     report.getReason(), report.getReportedAt(), report.getDecision(), report.getDecisionNote(), report.getDecidedAt(),
-                    report.getDecision() == null ? decisionBlock(adminId, listing, report) : null);
+                    report.getDecision() == null ? decisionBlock(adminId, report) : null);
         }
     }
 
@@ -75,7 +73,7 @@ public class ListingReportService {
         if (report.getDecision() != null) throw new AppException(ListingErrorCode.REPORT_DECIDED);
         var listing = listings.findByIdForUpdate(report.getListing().getId())
                 .orElseThrow(() -> new AppException(ListingErrorCode.LISTING_NOT_FOUND));
-        String blocked = decisionBlock(adminId, listing, report);
+        String blocked = decisionBlock(adminId, report);
         if (blocked != null) throw new AppException(ListingErrorCode.LISTING_FORBIDDEN, blocked);
         if (decision == Decision.VIOLATION) {
             if (listing.getStatus() != ListingStatus.PUBLISHED || listing.getPendingEditId() != null
