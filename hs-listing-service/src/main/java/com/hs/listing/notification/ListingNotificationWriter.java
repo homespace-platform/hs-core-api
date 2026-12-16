@@ -58,7 +58,7 @@ public class ListingNotificationWriter {
             throw new IllegalStateException("Listing notification listing missing");
         String recipient = listing.getOwnerId();
         if (recipient == null || recipient.isBlank()) throw new IllegalStateException("Listing owner missing");
-        if (recipient.equals(actorId)) return; // the owner already knows about their own admin action
+        if (recipient.equals(actorId) && status != ListingStatus.VIOLATION) return;
         String eventId = UUID.randomUUID().toString();
         Instant now = Instant.now();
         Map<String, String> data = new LinkedHashMap<>();

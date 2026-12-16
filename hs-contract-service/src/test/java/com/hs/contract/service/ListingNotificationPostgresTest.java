@@ -114,6 +114,18 @@ class ListingNotificationPostgresTest {
     }
 
     @Test
+    void ownerModeratingTheirOwnListingStillReceivesOnePrivateViolationNotice() {
+        setState(ListingStatus.PUBLISHED);
+        statuses.changeByAdmin("persisted-owner", listingId, ListingStatus.VIOLATION, "private moderation note");
+        assertEquals(ListingStatus.VIOLATION, current().getStatus());
+        assertEquals(1, outbox.count());
+        var payload = outbox.findAll().getFirst().getPayload();
+        assertTrue(payload.contains("\"recipients\":[\"persisted-owner\"]"));
+        assertTrue(payload.contains("\"status\":\"VIOLATION\""));
+        assertFalse(payload.contains("private moderation note"));
+    }
+
+    @Test
     void businessStateHistoryAndOutboxRollBackTogether() {
         tx.executeWithoutResult(status -> {
             statuses.changeByAdmin("admin", listingId, ListingStatus.PUBLISHED, null);
