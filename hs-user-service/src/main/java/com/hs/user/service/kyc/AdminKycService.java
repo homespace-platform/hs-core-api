@@ -36,6 +36,7 @@ public class AdminKycService {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter STORED = DateTimeFormatter.ofPattern("dd/MM/yyyy"); // same style as VNPT data
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final String REASON_REVOKED = "Quản trị viên đã thu hồi xác minh danh tính của bạn. Vui lòng xác minh lại.";
 
     private final KycService kyc;
     private final UserRepository users;
@@ -78,6 +79,30 @@ public class AdminKycService {
         notifications.enqueueKyc(v, AccountNotificationWriter.KycEvent.KYC_VERIFIED);
         log.info("Admin KYC set adminId={} userId={} at={}", adminId, userId, v.getVerifiedAt());
         return new AdminKycStatusResponse(true, v.getProvider().name(), v.getProvider().label(), v.getVerifiedAt(), value.cccd());
+    }
+
+    /**
+     * Withdraws the user's verified KYC so they must verify again (VNPT eKYC or an admin). The verified attempt becomes
+     * REJECTED with a reason; the stored CCCD claim stays so another account cannot take the same CCCD meanwhile.
+     */
+    @Transactional
+    public AdminKycStatusResponse revoke(String userId) {
+        CurrentUser.requireAdminWith(Permissions.KYC_MANAGE);
+        String adminId = CurrentUser.requireUserId();
+        if (!users.existsById(userId)) throw new AppException(UserErrorCode.USER_NOT_EXISTED);
+        claims.lockVerification(userId);
+        var verified = verifications.findByUserIdAndStatusInOrderByCreatedAtDesc(userId, java.util.Set.of(KycStatus.VERIFIED));
+        if (verified.isEmpty()) throw bad("Tài khoản này chưa được xác minh KYC nên không có gì để thu hồi.");
+        for (KycVerification candidate : verified) {
+            KycVerification v = verifications.lockById(candidate.getId()).orElseThrow();
+            v.setStatus(KycStatus.REJECTED);
+            v.setVerifiedAt(null);
+            v.setSessionUrl(null);
+            v.setRejectionReason(REASON_REVOKED);
+            verifications.save(v);
+        }
+        log.info("Admin KYC revoked adminId={} userId={} attempts={}", adminId, userId, verified.size());
+        return view(kyc.getCurrentStatus(userId), null);
     }
 
     private static AdminKycStatusResponse view(KycStatusResponse s, String cccd) {

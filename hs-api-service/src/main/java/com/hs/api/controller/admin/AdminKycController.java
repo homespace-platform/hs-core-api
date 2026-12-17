@@ -19,6 +19,12 @@ public class AdminKycController {
         return ApiResponse.<AdminKycStatusResponse>builder().result(kyc.status(userId)).build();
     }
 
+    @DeleteMapping
+    @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('KYC_MANAGE')")
+    public ApiResponse<AdminKycStatusResponse> revoke(@PathVariable String userId) {
+        return ApiResponse.<AdminKycStatusResponse>builder().result(kyc.revoke(userId)).build();
+    }
+
     @PutMapping
     @PreAuthorize("hasAuthority('ADMIN') and hasAuthority('KYC_MANAGE')")
     public ApiResponse<AdminKycStatusResponse> set(@PathVariable String userId, @RequestBody AdminKycRequest request) {

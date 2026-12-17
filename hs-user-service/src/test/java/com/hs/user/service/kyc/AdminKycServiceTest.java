@@ -214,4 +214,30 @@ class AdminKycServiceTest {
         assertThrows(AppException.class, () -> service.status("alice"));
         verifyNoInteractions(kyc);
     }
+
+    @Test void revokeTurnsVerifiedKycIntoRejectedSoTheUserMustVerifyAgain() {
+        login("ADMIN", "KYC_MANAGE");
+        var attempt = KycVerification.builder().id("k1").userId("alice").provider(KycProvider.ADMIN)
+                .status(KycStatus.VERIFIED).verifiedAt(Instant.now()).build();
+        when(verifications.findByUserIdAndStatusInOrderByCreatedAtDesc(eq("alice"), any())).thenReturn(java.util.List.of(attempt));
+        when(verifications.lockById("k1")).thenReturn(Optional.of(attempt));
+        when(kyc.getCurrentStatus("alice")).thenReturn(new KycStatusResponse(KycStatus.REJECTED, null, KycProvider.ADMIN, "Quản trị viên", null, null, "x"));
+
+        var out = service.revoke("alice");
+
+        assertFalse(out.verified());
+        assertEquals(KycStatus.REJECTED, attempt.getStatus());
+        assertNull(attempt.getVerifiedAt());
+        assertNotNull(attempt.getRejectionReason());
+        verify(verifications).save(attempt);
+    }
+    @Test void revokeNeedsKycManageAndAVerifiedAttempt() {
+        login("ADMIN", "KYC_VIEW");
+        assertThrows(RuntimeException.class, () -> service.revoke("alice"));
+        verify(verifications, never()).save(any());
+        login("ADMIN", "KYC_MANAGE");
+        when(verifications.findByUserIdAndStatusInOrderByCreatedAtDesc(eq("alice"), any())).thenReturn(java.util.List.of());
+        assertThrows(AppException.class, () -> service.revoke("alice"));
+        verify(verifications, never()).save(any());
+    }
 }
