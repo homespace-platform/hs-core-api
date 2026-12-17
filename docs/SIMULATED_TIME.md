@@ -32,7 +32,7 @@ Hạn chủ nhà phản hồi 24 giờ; giữ chỗ chưa báo chuyển 60 phút
 
 ## Cấu hình test
 
-Đồng hồ giả lập và cấu hình nghiệp vụ đặt trực tiếp trong `hs-api-service/src/main/resources/application.properties`, khi Core chạy profile dev/test:
+Đồng hồ giả lập và cấu hình nghiệp vụ đặt trực tiếp trong `hs-api-service/src/main/resources/application.properties`, khi Core chạy bất kỳ profile nào (kể cả production, cần đặt biến `HOMESPACE_TIME_SIMULATED_AT`; để trống là dùng giờ thật):
 
 ```properties
 homespace.time.simulated-at=2026-10-26T10:00:00

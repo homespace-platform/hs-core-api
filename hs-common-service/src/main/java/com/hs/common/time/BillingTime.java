@@ -11,7 +11,6 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
 
 /** Simulated billing time; authentication, SmartCA and storage continue on real time. */
 @Component
@@ -25,11 +24,9 @@ public class BillingTime {
         if (simulatedAt == null || simulatedAt.isBlank()) {
             fixed = null;
         } else {
-            boolean dev = Arrays.stream(environment.getActiveProfiles())
-                    .anyMatch(p -> p.equalsIgnoreCase("dev") || p.equalsIgnoreCase("test"));
-            if (!dev) throw new IllegalStateException("homespace.time.simulated-at chỉ dùng trong dev/test");
+            // Allowed on every profile, production included, by explicit request for simulated-time testing.
             fixed = parseSimulatedAt(simulatedAt.trim());
-            log.info("Billing simulated time: {} (Asia/Ho_Chi_Minh), UTC: {}",
+            log.warn("Billing simulated time: {} (Asia/Ho_Chi_Minh), UTC: {}",
                     fixed.atZone(ZONE).toLocalDateTime(), fixed);
         }
     }

@@ -53,9 +53,9 @@ class BillingTimeTest {
     }
 
     @Test
-    void simulatedTimeIsRejectedOutsideDevAndTest() {
-        assertThrows(IllegalStateException.class,
-                () -> new BillingTime("2026-11-04T00:01:00", environment("prod")));
+    void simulatedTimeIsAllowedOnProdWhenExplicitlySet() {
+        assertEquals(Instant.parse("2026-11-03T17:00:00Z"),
+                new BillingTime("2026-11-04T00:00:00", environment("prod")).now());
     }
 
     @Test
