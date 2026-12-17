@@ -201,6 +201,7 @@ public class NearbyQueryService {
  private List<String> equivalentTargetIds(TargetPoint target) {
   double delta=0.005;
   var parameters=params(settings.getDefaultRadiusM())
+    .addValue("targetId",target.id()).addValue("lat",target.latitude()).addValue("lng",target.longitude())
     .addValue("minLat",target.latitude()-delta).addValue("maxLat",target.latitude()+delta)
     .addValue("minLng",target.longitude()-delta).addValue("maxLng",target.longitude()+delta);
   var rows=repo.jdbc().query("""
@@ -210,7 +211,9 @@ public class NearbyQueryService {
       ORDER BY s.last_seen_at DESC,s.id LIMIT 1) AS verified_categories
    FROM nearby_places p WHERE p.active=true
     AND p.latitude BETWEEN :minLat AND :maxLat AND p.longitude BETWEEN :minLng AND :maxLng
+    AND (p.id=:targetId OR EXISTS(SELECT 1 FROM nearby_place_categories c1 JOIN nearby_place_categories c2 ON c1.category_code=c2.category_code WHERE c1.place_id=:targetId AND c2.place_id=p.id))
     AND EXISTS(SELECT 1 FROM nearby_place_sources s WHERE s.place_id=p.id AND (:retentionHours=0 OR s.content_expires_at>now()) AND s.license_policy_id=:policy)
+   ORDER BY ((p.latitude-:lat)*(p.latitude-:lat)+(p.longitude-:lng)*(p.longitude-:lng)),p.id
    LIMIT 100
    """.replace("SOURCE_ADDRESS",SOURCE_ADDRESS),parameters,(rs,i)->new Poi(
      rs.getString("id"),rs.getString("name"),rs.getDouble("latitude"),rs.getDouble("longitude"),
