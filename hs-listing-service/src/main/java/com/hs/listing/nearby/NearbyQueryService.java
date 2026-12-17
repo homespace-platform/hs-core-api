@@ -195,13 +195,42 @@ public class NearbyQueryService {
  private static final String TARGET_RELATIONS=CURRENT_PLACES.replace("JOIN listings l ON l.id=lp.listing_id","")
    +" AND lp.listing_id=l.id";
  public static String targetDistanceSql(String suffix) {
-  return "(SELECT lp.straight_distance_m "+TARGET_RELATIONS+" AND p.id=:targetPlace"+suffix+")";
+  return "(SELECT MIN(lp.straight_distance_m) "+TARGET_RELATIONS+" AND p.id IN (:targetPlace"+suffix+"))";
+ }
+ /** Include duplicate cached POI rows that NearbyTargetMatcher collapses into the same physical place. */
+ private List<String> equivalentTargetIds(TargetPoint target) {
+  double delta=0.005;
+  var parameters=params(settings.getDefaultRadiusM())
+    .addValue("minLat",target.latitude()-delta).addValue("maxLat",target.latitude()+delta)
+    .addValue("minLng",target.longitude()-delta).addValue("maxLng",target.longitude()+delta);
+  var rows=repo.jdbc().query("""
+   SELECT p.id,p.name,p.latitude,p.longitude,SOURCE_ADDRESS,
+    (SELECT s.classifications->'verifiedCategoryParents' FROM nearby_place_sources s WHERE s.place_id=p.id
+      AND (:retentionHours=0 OR s.content_expires_at>now()) AND s.license_policy_id=:policy
+      ORDER BY s.last_seen_at DESC,s.id LIMIT 1) AS verified_categories
+   FROM nearby_places p WHERE p.active=true
+    AND p.latitude BETWEEN :minLat AND :maxLat AND p.longitude BETWEEN :minLng AND :maxLng
+    AND EXISTS(SELECT 1 FROM nearby_place_sources s WHERE s.place_id=p.id AND (:retentionHours=0 OR s.content_expires_at>now()) AND s.license_policy_id=:policy)
+   LIMIT 100
+   """.replace("SOURCE_ADDRESS",SOURCE_ADDRESS),parameters,(rs,i)->new Poi(
+     rs.getString("id"),rs.getString("name"),rs.getDouble("latitude"),rs.getDouble("longitude"),
+     NearbyAddress.fromStored(rs.getString("source_address")),null,
+     NearbyTargetMatcher.categories(rs.getString("verified_categories")),null,null,null));
+  Poi primary=rows.stream().filter(p->p.externalId().equals(target.id())).findFirst()
+    .orElse(new Poi(target.id(),target.name(),target.latitude(),target.longitude(),null,null,Set.of(),null,null,null));
+  List<String> ids=new ArrayList<>();
+  ids.add(target.id());
+  for(Poi row:rows) {
+   if(!row.externalId().equals(target.id())&&NearbyPoiDeduplicator.samePlace(primary,row,settings,Map.of()))ids.add(row.externalId());
+  }
+  return ids;
  }
  /** Invert only current cached listing-to-POI links, then restrict their recorded radius before COUNT/LIMIT. */
  public String targetPredicate(TargetPoint target,Integer radius,MapSqlParameterSource params,String suffix) {
   int meters=settings.radius(radius);
-  params.addValues(params(meters).getValues()).addValue("targetPlace"+suffix,target.id()).addValue("targetRadius"+suffix,meters);
-  return "EXISTS(SELECT 1 "+TARGET_RELATIONS+" AND p.id=:targetPlace"+suffix
+  List<String> placeIds=equivalentTargetIds(target);
+  params.addValues(params(meters).getValues()).addValue("targetPlace"+suffix,placeIds).addValue("targetRadius"+suffix,meters);
+  return "EXISTS(SELECT 1 "+TARGET_RELATIONS+" AND p.id IN (:targetPlace"+suffix+")"
     +" AND lp.straight_distance_m<=:targetRadius"+suffix+")";
  }
  public List<NearbyKinds.Kind> kinds(){return NearbyKinds.available(settings.categoryIds());}

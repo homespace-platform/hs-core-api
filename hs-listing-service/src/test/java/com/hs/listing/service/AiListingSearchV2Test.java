@@ -197,8 +197,8 @@ class AiListingSearchV2Test {
         String sql = sql();
         assertTrue(sql.contains("(TARGET_DISTANCE<=:targetRadiusN0)"));
         assertTrue(sql.contains("listing_nearby_places"));
-        assertTrue(sql.contains("p.id=:targetPlaceN0"));
-        assertTrue(sql.contains("ORDER BY (SELECT lp.straight_distance_m"));
+        assertTrue(sql.contains("p.id IN (:targetPlaceN0)"));
+        assertTrue(sql.contains("ORDER BY (SELECT MIN(lp.straight_distance_m)"));
         assertFalse(sql.contains("asin("));
         verify(nearby, times(1)).requireTarget(place);
         when(nearby.requireTarget("00000000-0000-0000-0000-00000000000b")).thenThrow(new IllegalArgumentException("Target place is unavailable"));
