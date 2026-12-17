@@ -1,6 +1,8 @@
 package com.hs.api.controller.payment;
 
 import com.hs.api.facade.OnboardingFacade;
+import com.hs.api.otp.OtpPurpose;
+import com.hs.api.otp.OtpService;
 import com.hs.common.advice.entity.AppException;
 import com.hs.common.advice.entity.enums.ErrorCode;
 import com.hs.common.context.UserContext;
@@ -23,6 +25,7 @@ public class BankAccountController {
 
     private final BankAccountService bankAccountService;
     private final OnboardingFacade onboardingFacade;
+    private final OtpService otpService;
 
     private String requireUserId() {
         UserContext ctx = UserContextHolder.get();
@@ -49,8 +52,11 @@ public class BankAccountController {
     }
 
     @GetMapping("/{id}/reveal")
-    public ApiResponse<BankAccountResponse> revealBankAccount(@PathVariable String id) {
+    public ApiResponse<BankAccountResponse> revealBankAccount(
+            @PathVariable String id,
+            @RequestHeader(value = "X-Otp-Grant", required = false) String otpGrant) {
         String userId = requireUserId();
+        otpService.requireGrant(userId, OtpPurpose.VIEW_SENSITIVE_INFO, otpGrant);
         return ApiResponse.<BankAccountResponse>builder()
                 .result(bankAccountService.getBankAccount(id, userId, false))
                 .build();
