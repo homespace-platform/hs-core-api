@@ -120,7 +120,9 @@ public class ContractDocumentIntegrityService {
         try {
             if (document.getSignedS3VersionId() != null) {
                 // Admin path was already authorized by getDocumentMetadataForAdmin (ADMIN + CONTRACT_VIEW); users keep the storage ACL.
-                var object = admin || system ? storage.getByIdAuthorized(document.getStorageObjectId())
+                // System mode (email attachment) has no user, so it cannot use the admin-only read; its party check ran above.
+                var object = system ? storage.getByIdForSystem(document.getStorageObjectId())
+                        : admin ? storage.getByIdAuthorized(document.getStorageObjectId())
                         : storage.getById(document.getStorageObjectId());
                 if (!document.getSignedS3VersionId().equals(object.s3VersionId())) {
                     return outcome(document, "MISMATCH", null, null, null, "Phiên bản lưu trữ khác bản đã ký.");

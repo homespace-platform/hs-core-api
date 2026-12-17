@@ -28,6 +28,13 @@ public interface StorageService {
      */
     StorageObjectResponse getByIdAuthorized(String storageId);
 
+    /**
+     * Metadata for a system caller with no logged-in user (the notification email attachment). No ACL and no role
+     * check: the caller must already have proven the recipient is a party of the owning contract.
+     * Never expose this from a controller.
+     */
+    StorageObjectResponse getByIdForSystem(String storageId);
+
     StorageUrlResponse createViewUrlAuthorized(String storageId);
 
     StorageUrlResponse createDownloadUrlAuthorized(String storageId);

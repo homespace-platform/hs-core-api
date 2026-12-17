@@ -222,6 +222,12 @@ public class StorageServiceImpl implements StorageService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public StorageObjectResponse getByIdForSystem(String storageId) {
+        return toResponse(findActive(storageId));
+    }
+
+    @Override
     @Transactional(readOnly = true, noRollbackFor = AppException.class)
     public StorageUrlResponse createViewUrlAuthorized(String storageId) {
         return createGetUrl(findReadyForAuthorizedCaller(storageId), true);

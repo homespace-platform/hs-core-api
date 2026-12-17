@@ -99,9 +99,9 @@ class ContractDocumentIntegrityServiceTest {
         var contract = com.hs.contract.model.Contract.builder().id("contract").landlordId("landlord").tenantId("tenant").build();
         when(contractRepository.findById("contract")).thenReturn(Optional.of(contract));
         StorageObjectResponse object = mock(StorageObjectResponse.class);
-        when(object.s3VersionId()).thenReturn("v1"); when(storage.getByIdAuthorized("storage")).thenReturn(object);
+        when(object.s3VersionId()).thenReturn("v1"); when(storage.getByIdForSystem("storage")).thenReturn(object);
         for (String party : new String[]{"landlord", "tenant"}) assertSame(PDF, service.contentForParty("pdf", party).bytes());
-        verify(storage, never()).getById(anyString()); verifyNoInteractions(contracts);
+        verify(storage, never()).getById(anyString()); verify(storage, never()).getByIdAuthorized(anyString()); verifyNoInteractions(contracts);
         assertEquals(403, assertThrows(AppException.class, () -> service.contentForParty("pdf", "stranger")).getStatusCode().value());
         assertEquals(403, assertThrows(AppException.class, () -> service.contentForParty("pdf", " ")).getStatusCode().value());
         when(storage.downloadDirect("storage", 50L * 1024 * 1024)).thenReturn("substituted".getBytes(StandardCharsets.UTF_8));
