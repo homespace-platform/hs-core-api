@@ -395,4 +395,14 @@ class ViewingAppointmentServiceTest {
             verify(appointmentRepository, times(1)).save(c1);
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void hasViewedListingIsTrueOnlyForACompletedViewingOfThatListing() {
+        when(appointmentRepository.existsCompletedViewing("renter-1", LISTING_ID)).thenReturn(true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(appointmentService.hasViewedListing("renter-1", LISTING_ID));
+        org.junit.jupiter.api.Assertions.assertFalse(appointmentService.hasViewedListing("renter-2", LISTING_ID));
+        org.junit.jupiter.api.Assertions.assertFalse(appointmentService.hasViewedListing(" ", LISTING_ID));
+        org.junit.jupiter.api.Assertions.assertFalse(appointmentService.hasViewedListing("renter-1", null));
+    }
 }

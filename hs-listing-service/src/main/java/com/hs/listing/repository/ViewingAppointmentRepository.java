@@ -32,6 +32,10 @@ public interface ViewingAppointmentRepository
         @Query("SELECT va FROM ViewingAppointment va WHERE va.id = :id AND va.active = true")
         Optional<ViewingAppointment> findByIdForUpdate(@Param("id") String id);
 
+        /** True when the renter has finished at least one viewing of this listing. */
+        @Query("SELECT COUNT(va) > 0 FROM ViewingAppointment va WHERE va.renterId = :renterId AND va.listing.id = :listingId AND va.status = com.hs.listing.model.constant.AppointmentStatus.COMPLETED")
+        boolean existsCompletedViewing(@Param("renterId") String renterId, @Param("listingId") String listingId);
+
         @Query("SELECT va FROM ViewingAppointment va WHERE va.renterId = :renterId AND va.listing.id = :listingId AND va.active = true AND va.status IN :statuses")
         List<ViewingAppointment> findActiveByRenterIdAndListingId(
                         @Param("renterId") String renterId,

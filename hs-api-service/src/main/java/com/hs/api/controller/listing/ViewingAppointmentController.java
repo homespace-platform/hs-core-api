@@ -77,6 +77,13 @@ public class ViewingAppointmentController {
         return appointmentService.getMyBookings(renterId, status, date, page, size);
     }
 
+    @GetMapping("/my-bookings/viewed/{listingId}")
+    public ApiResponse<Boolean> hasViewedListing(@PathVariable String listingId) {
+        return ApiResponse.<Boolean>builder()
+                .result(appointmentService.hasViewedListing(requireUserId(), listingId))
+                .build();
+    }
+
     @GetMapping("/my-bookings/by-listing/{listingId}")
     public ApiResponse<AppointmentResponse> getMyBookingByListing(@PathVariable String listingId) {
         String renterId = requireUserId();

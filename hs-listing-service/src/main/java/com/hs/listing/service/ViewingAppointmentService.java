@@ -575,6 +575,13 @@ public class ViewingAppointmentService {
         return new PageResponse<>(pageResult.map(this::toResponse));
     }
 
+    /** Whether the renter has already viewed this listing (a COMPLETED viewing), used for the "view first" hint. */
+    @Transactional(readOnly = true)
+    public boolean hasViewedListing(String renterId, String listingId) {
+        if (renterId == null || renterId.isBlank() || listingId == null || listingId.isBlank()) return false;
+        return appointmentRepository.existsCompletedViewing(renterId, listingId);
+    }
+
     @Transactional(readOnly = true)
     public AppointmentResponse getBookingByListing(String renterId, String listingId) {
         if (renterId == null || renterId.isBlank()) {
